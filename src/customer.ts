@@ -2,7 +2,7 @@ import type { CartSession } from './cart';
 import type { ZynoSalesClient } from './client';
 import { ZynoSalesError, toPublicError, type PublicError } from './errors';
 import type { CheckoutCoordinator } from './checkout';
-import { storageNamespace } from './configuration';
+import { storageApiBase, storageNamespace } from './configuration';
 import { defaultSessionStorage, type BrowserStorageMode, type ZynoSalesStorage } from './storage';
 import type { CustomerSnapshot, StorefrontConfig } from './types';
 import type {
@@ -71,7 +71,8 @@ export class CustomerAuth {
         this.storageMode = options.storageMode;
         this.storageKey = options.storageKey;
         this.namespace = options.namespace;
-        this.apiBase = options.apiBase;
+        // Storage identity only (never used for requests): stable across the 0.4.1 move to the API gateway.
+        this.apiBase = storageApiBase(options.apiBase);
         this.keyIdentity = storageNamespace(options.apiBase, `key:${options.publishableKey}`);
         this.configuredOptions = options.configuredOptions;
         this.config = options.config;
