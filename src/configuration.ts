@@ -1,7 +1,7 @@
 /** @hidden */
 export const SALES_API_BASES = {
-    production: 'https://sales.api.zyno.app',
-    alpha: 'https://sales.api-alpha.zyno.dev'
+    production: 'https://api.zyno.app/sales',
+    alpha: 'https://api-alpha.zyno.dev/sales'
 } as const;
 
 /** @hidden */
@@ -20,9 +20,25 @@ export function resolveApiBase(environment: ZynoSalesEnvironment = 'production',
     return parsed.toString().replace(/\/$/, '');
 }
 
+/**
+ * The built-in API bases moved behind the ZynoSuite API gateway in 0.4.1. Browser storage keeps the earlier bases as its
+ * identity so carts and customer sign-ins saved by 0.4.0 and older survive the upgrade.
+ *
+ * @hidden
+ */
+const STORAGE_API_BASES: Readonly<Record<string, string>> = {
+    'https://api.zyno.app/sales': 'https://sales.api.zyno.app',
+    'https://api-alpha.zyno.dev/sales': 'https://sales.api-alpha.zyno.dev'
+};
+
+/** @hidden */
+export function storageApiBase(apiBase: string): string {
+    return STORAGE_API_BASES[apiBase] ?? apiBase;
+}
+
 /** Produces a storage-safe namespace that cannot collide across API bases or storefronts. */
 export function storageNamespace(apiBase: string, tenantId?: string): string {
-    const encodedBase = encodeURIComponent(apiBase);
+    const encodedBase = encodeURIComponent(storageApiBase(apiBase));
     const encodedTenant = tenantId ? encodeURIComponent(tenantId) : 'unresolved';
     return `zynosales:ecommerce:${encodedBase}:${encodedTenant}`;
 }

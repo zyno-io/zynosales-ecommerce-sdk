@@ -1,13 +1,19 @@
 import { describe, expect, it } from 'vitest';
 
-import { resolveApiBase } from '../src/configuration';
+import { resolveApiBase, storageNamespace } from '../src/configuration';
 import { stripeConfiguration } from '../src/storefront';
 import type { StorefrontConfig } from '../src/types';
 
 describe('endpoint and Stripe configuration', () => {
     it('uses production by default and supports alpha without a URL override', () => {
-        expect(resolveApiBase()).toBe('https://sales.api.zyno.app');
-        expect(resolveApiBase('alpha')).toBe('https://sales.api-alpha.zyno.dev');
+        expect(resolveApiBase()).toBe('https://api.zyno.app/sales');
+        expect(resolveApiBase('alpha')).toBe('https://api-alpha.zyno.dev/sales');
+    });
+
+    it('keeps the pre-gateway storage namespace for the built-in bases', () => {
+        expect(storageNamespace(resolveApiBase(), 'tenant-1')).toBe(storageNamespace('https://sales.api.zyno.app', 'tenant-1'));
+        expect(storageNamespace(resolveApiBase('alpha'), 'tenant-1')).toBe(storageNamespace('https://sales.api-alpha.zyno.dev', 'tenant-1'));
+        expect(storageNamespace('http://localhost:3000', 'tenant-1')).toBe('zynosales:ecommerce:http%3A%2F%2Flocalhost%3A3000:tenant-1');
     });
 
     it('allows an explicit localhost override for development', () => {
