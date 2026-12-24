@@ -7,7 +7,7 @@ Rules for integrations:
 - Create one storefront with `createZynoSales({ publishableKey })`.
 - Show the prices, taxes, discounts, and totals Zyno returns. Don't calculate them.
 - Failed calls reject with `ZynoSalesError`. Branch on `error.code`, then `error.status`. Never compare `error.message`, and always keep a default branch.
-- After a failed or interrupted payment call, use `checkout.recoverPayment()`. Never start a second payment.
+- After a failed or interrupted payment call, use `checkout.recoverPayment()`. Never start a second payment. At startup, call `getConfig()` (or `customer.restore()`), then `recoverPayment()`, then `cart.restore()`.
 - On each page, call `customer.restore()` before showing account details. Use the snapshot's `state` and `availableActions` to choose what to show.
 - `customer.getProfile()` returns the signed-in customer's name, sign-in email, and confirmed emails and addresses. Don't store or log it.
 - Keep cart keys, order keys, session tokens, Stripe client secrets, and customer details out of URLs, logs, and analytics.

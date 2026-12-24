@@ -25,6 +25,8 @@ import { createZynoSales } from '@zyno-io/zynosales-ecommerce-sdk';
 const storefront = createZynoSales({ publishableKey: 'zs_pk_...' });
 
 const products = await storefront.catalog.getProducts();
+// Load configuration before restoring saved state.
+await storefront.getConfig();
 await storefront.cart.restore();
 
 const firstProduct = products[0];
@@ -98,7 +100,6 @@ lists every code, when it happens, and what to do.
 
 AI agents and other tools can start from the
 [documentation index](https://zyno-io.github.io/zynosales-ecommerce-sdk/llms.txt).
-
 
 - [Get started](https://zyno-io.github.io/zynosales-ecommerce-sdk/guide/)
 - [Install and configure](https://zyno-io.github.io/zynosales-ecommerce-sdk/guide/installation)

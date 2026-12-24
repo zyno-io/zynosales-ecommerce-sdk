@@ -383,8 +383,19 @@ export class CheckoutCoordinator {
         this.emit();
     }
 
+    /**
+     * @internal Keeps the order reference of a cart that disappeared with a payment pending. Sales closes a cart as
+     * soon as its payment settles, so the cart can be gone before this browser has seen the order.
+     */
+    public retainLostCart(reference: CartReference): void {
+        if (this.readPending()?.cartId !== reference.cartId) return;
+        this.completedOrderReference = completedReference(reference, reference.cartId);
+        this.writeCompletedOrder(this.completedOrderReference);
+    }
+
     /** @internal Detaches an account cart on logout while retaining its pending payment outcome reference. */
     public detachAccountCartForLogout(options: { preserveOtherStoredCart?: boolean } = {}): void {
+        this.clearAccountOrder();
         const snapshot = this.cartSession.getSnapshot();
         if (!snapshot.hasCart || snapshot.mode !== 'account') return;
 
@@ -427,6 +438,19 @@ export class CheckoutCoordinator {
             }
             this.emit();
         }
+    }
+
+    /** Drops a finished account order at sign-out. An unresolved payment keeps its reference for the original customer. */
+    private clearAccountOrder(): void {
+        const reference = this.completedOrderReference;
+        if (reference?.mode !== 'account') return;
+        this.order = null;
+        try {
+            if (!this.readPendingForCart(reference.cartId)) this.clearCompletedOrder();
+        } catch {
+            this.completedOrderReference = null;
+        }
+        this.emit();
     }
 
     /** @internal Changes the payment storage key once the storefront identity is known. */
@@ -487,7 +511,16 @@ export class CheckoutCoordinator {
         if (!this.cartSession.getSnapshot().hasCart) {
             const completed = this.completedOrderReference;
             if (!completed) throw new ZynoSalesError('There is no active cart.', { code: 'NO_ACTIVE_CART' });
-            const order = await this.getOrderForReference(completed);
+            let order: Order;
+            try {
+                order = await this.getOrderForReference(completed);
+            } catch (error) {
+                // A guest order key is conclusive. An account order can be hidden from a different customer.
+                if (completed.mode !== 'guest' || !(error instanceof ZynoSalesError) || !error.isCapabilityLost) throw error;
+                this.clearPendingForCart(completed.cartId);
+                this.clearCompletedOrder();
+                return null;
+            }
             if (order.status === 'paid') {
                 await this.finish(order, completed);
                 return order;
@@ -529,7 +562,8 @@ export class CheckoutCoordinator {
     }
 
     private async finish(order: Order, reference: CompletedOrderReference): Promise<void> {
-        const completionRecorded = this.completedOrderReference?.orderId === order.id;
+        // A marker that is still pending means this order was never reported, even if its reference was retained.
+        const completionRecorded = this.completedOrderReference?.orderId === order.id && !this.readPendingForCart(reference.cartId);
         this.completedOrderReference = { ...reference, orderId: order.id };
         this.writeCompletedOrder(this.completedOrderReference);
         this.order = order;

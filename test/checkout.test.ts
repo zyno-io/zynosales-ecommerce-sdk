@@ -101,6 +101,7 @@ function checkoutFixture(client: ZynoSalesClient, storage = new TestStorage(), p
         hooks
     });
     cart.setMutationListener(() => checkout.invalidatePayment());
+    cart.setLostListener(reference => checkout.retainLostCart(reference));
     return { cart, checkout, storage };
 }
 
@@ -780,6 +781,52 @@ describe('CheckoutCoordinator', () => {
         cart.accept(third);
         expect(() => checkout.detachAccountCartForLogout()).not.toThrow();
         expect(JSON.parse(storage.getItem('payment:orphan-account')!).items).toHaveLength(2);
+    });
+
+    it.each(['guest', 'account'] as const)('recovers a paid %s order after the cart itself is already gone', async mode => {
+        const response = cartResponse('cart-1');
+        if (mode === 'account') response.cart.customer = { bound: true, policyId: 'policy-1', policyRevision: 3, orderHistoryScope: 'ecomm' };
+        const storage = new TestStorage();
+        storage.setItem('payment', JSON.stringify({ cartId: 'cart-1', idempotencyKey: 'idem-1', paymentAttemptId: 'attempt-1', paymentIntentId: 'intent-1', kind: 'payment' }));
+        const readOrder = vi.fn(async () => paidOrder());
+        const afterOrderCompleted = vi.fn();
+        const client = {
+            getCart: vi.fn().mockRejectedValue(new ZynoSalesError('Closed', { status: 404 })),
+            getOrder: readOrder, getCustomerOrder: readOrder
+        } as unknown as ZynoSalesClient;
+        const { cart, checkout } = checkoutFixture(client, storage, 'payment', { afterOrderCompleted });
+        cart.accept(response);
+
+        expect((await cart.restore()).hasCart).toBe(false);
+        expect(await checkout.recoverPayment()).toMatchObject({ id: 'cart-1', status: 'paid' });
+        await checkout.recoverPayment();
+
+        expect(afterOrderCompleted).toHaveBeenCalledOnce();
+        expect(storage.getItem('payment')).toBeNull();
+    });
+
+    it('forgets a guest cart that ended without an order', async () => {
+        const storage = new TestStorage();
+        storage.setItem('payment', JSON.stringify({ cartId: 'cart-1', idempotencyKey: 'idem-1' }));
+        const gone = vi.fn().mockRejectedValue(new ZynoSalesError('Gone', { status: 404 }));
+        const { cart, checkout } = checkoutFixture({ getCart: gone, getOrder: gone } as unknown as ZynoSalesClient, storage);
+        cart.accept(cartResponse('cart-1'));
+        await cart.restore();
+        expect(await checkout.recoverPayment()).toBeNull();
+        expect(storage.values.size).toBe(0);
+        await expect(checkout.recoverPayment()).rejects.toMatchObject({ code: 'NO_ACTIVE_CART' });
+    });
+
+    it('drops a finished account order at sign-out', async () => {
+        const response = cartResponse('cart-1');
+        response.cart.customer = { bound: true, policyId: 'policy-1', policyRevision: 3, orderHistoryScope: 'ecomm' };
+        const { cart, checkout, storage } = checkoutFixture({ getCustomerOrder: vi.fn(async () => paidOrder()) } as unknown as ZynoSalesClient);
+        cart.accept(response);
+        await checkout.recoverPayment();
+        expect(checkout.getSnapshot().order).not.toBeNull();
+        checkout.detachAccountCartForLogout();
+        expect(checkout.getSnapshot().order).toBeNull();
+        expect(storage.values.size).toBe(0);
     });
 
     it('clears the cart after zero-due finalization', async () => {

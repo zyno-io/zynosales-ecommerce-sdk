@@ -44,7 +44,9 @@ same storefront instance can handle another purchase.
 ## Customer snapshot
 
 `storefront.customer.getSnapshot()` reports the sign-in `state`,
-`availableActions`, `expiresAt`, `idleExpiresAt`, `isBusy`, and `lastError`. See
+`availableActions`, `expiresAt`, `idleExpiresAt`, `isBusy`, and `lastError`.
+`idleExpiresAt` is the limit from the last sign-in or `restore()`; Zyno extends
+it as the customer uses their account, so don't sign them out based on it. See
 [customer states](./customer-auth#customer-states) for each value and what to do
 next. Names, emails, and addresses are never in it; load them with
 [`customer.getProfile()`](./customer-auth#showing-the-customer-s-name-email-and-addresses).
@@ -133,7 +135,7 @@ Loading configuration first scopes persisted state to the resolved storefront
 tenant before cart restoration. Cart and checkout operations are serialized
 internally per storefront instance.
 
-On a Stripe return route, follow restoration with payment recovery as shown in
+On a Stripe return route, recover the payment before restoring the cart, as shown in
 [Stripe and order completion](./stripe#handle-a-redirected-or-interrupted-payment).
 
 ## SSR behavior

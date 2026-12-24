@@ -139,13 +139,13 @@ SDK:
 
 ## Handle a redirected or interrupted payment
 
-On application startup and Stripe return routes, restore the cart before asking
-checkout to recover:
+On application startup and Stripe return routes, check for a finished payment
+before restoring the cart:
 
 ```ts
 import { ZynoSalesError } from '@zyno-io/zynosales-ecommerce-sdk';
 
-await storefront.cart.restore();
+await storefront.getConfig(); // With customer accounts, call customer.restore() instead.
 
 try {
     const order = await storefront.checkout.recoverPayment();
@@ -156,7 +156,18 @@ try {
 
     if (!noRecoverableCheckout) throw error;
 }
+
+await storefront.cart.restore();
 ```
+
+Zyno can complete an order before the customer returns to your site, and the
+cart is gone once it does. If you restore the cart first, the SDK keeps the order
+reference so `recoverPayment()` still finds the order. Don't change the cart
+before recovering: that clears the reference.
+
+`recoverPayment()` returns `null` when no completed order was found. For an
+account cart, the original customer must be signed in; otherwise it raises
+`CUSTOMER_SESSION_REQUIRED`.
 
 Recovery checks for an already-paid order, then checks a persisted payment
 attempt, including SetupIntent references. Authorized or recorded attempts are confirmed with Sales. Failed or

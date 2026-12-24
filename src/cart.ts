@@ -6,6 +6,7 @@ import { parseCartReference, type AccountCartReference, type CartReference, type
 import type { Cart, CartItemInput, CartResponse, CartServerAccess, CartSnapshot } from './types';
 
 type CartMutationListener = () => void;
+type CartLostListener = (reference: CartReference) => void;
 
 /** Persistent, serialized cart state for one storefront instance. */
 export class CartSession {
@@ -20,6 +21,7 @@ export class CartSession {
     private lastError: PublicError | null = null;
     private readonly queue: SerialQueue;
     private mutationListener?: CartMutationListener;
+    private lostListener?: CartLostListener;
 
     public constructor(options: { client: ZynoSalesClient; storage: ZynoSalesStorage; storageKey: string; queue?: SerialQueue; automaticPromotions?: boolean }) {
         this.client = options.client;
@@ -245,6 +247,11 @@ export class CartSession {
         this.mutationListener = listener;
     }
 
+    /** @internal Adds a callback invoked before a cart Sales no longer serves is cleared. A paid cart ends this way. */
+    public setLostListener(listener: CartLostListener): void {
+        this.lostListener = listener;
+    }
+
     /** @internal Runs another SDK layer inside cart mutation serialization. */
     public runExclusive<T>(operation: () => Promise<T>): Promise<T> {
         return this.queue.run(operation);
@@ -280,7 +287,7 @@ export class CartSession {
             }
             return this.getSnapshot();
         } catch (error) {
-            if (isCapabilityLost(error)) this.clearInternal();
+            if (isCapabilityLost(error)) this.clearLostCart();
             else {
                 if (error instanceof ZynoSalesError && error.status === 409 && this.reference) {
                     try { await this.restoreInternal(); } catch { /* Preserve the original conflict. */ }
@@ -303,7 +310,7 @@ export class CartSession {
             return this.getSnapshot();
         } catch (error) {
             if (isCapabilityLost(error)) {
-                this.clearInternal();
+                this.clearLostCart();
                 return this.getSnapshot();
             }
             this.setError(error);
@@ -311,6 +318,11 @@ export class CartSession {
         } finally {
             this.setBusy(false);
         }
+    }
+
+    private clearLostCart(): void {
+        if (this.reference) this.lostListener?.(this.reference);
+        this.clearInternal();
     }
 
     private async abandonInternal(): Promise<void> {
