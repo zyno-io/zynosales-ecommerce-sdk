@@ -388,7 +388,10 @@ export class CheckoutCoordinator {
      * soon as its payment settles, so the cart can be gone before this browser has seen the order.
      */
     public retainLostCart(reference: CartReference): void {
-        if (this.readPending()?.cartId !== reference.cartId) return;
+        const pending = this.readPending();
+        if (pending?.cartId !== reference.cartId) return;
+        // Account payments are kept apart, so the next customer's cart changes can't discard them.
+        if (reference.mode === 'account' && this.saveOrphanAccountPayment(pending, reference)) this.clearPending();
         this.completedOrderReference = completedReference(reference, reference.cartId);
         this.writeCompletedOrder(this.completedOrderReference);
     }
@@ -499,13 +502,20 @@ export class CheckoutCoordinator {
 
     private async recoverPaymentInternal(allowOrphanRecovery: boolean): Promise<Order | null> {
         const activeCartId = this.cartSession.getSnapshot().hasCart ? this.cartSession.requireReference().cartId : null;
-        const orphan = allowOrphanRecovery
-            ? this.readOrphanAccountPayments().find(entry => entry.pending.cartId !== activeCartId)
-            : undefined;
-        if (orphan) {
-            const order = await this.getOrderForReference(orphan.reference);
-            if (order.status === 'paid') await this.finish(order, orphan.reference);
-            return order;
+        const orphans = allowOrphanRecovery
+            ? this.readOrphanAccountPayments().filter(entry => entry.pending.cartId !== activeCartId)
+            : [];
+        for (const orphan of orphans) {
+            try {
+                const order = await this.getOrderForReference(orphan.reference);
+                if (order.status === 'paid') {
+                    await this.finish(order, orphan.reference);
+                    return order;
+                }
+            } catch (error) {
+                // Only its own customer can read this order. Keep it for them without blocking the current checkout.
+                if (!isOrderHidden(error)) throw error;
+            }
         }
 
         if (!this.cartSession.getSnapshot().hasCart) {
@@ -515,8 +525,9 @@ export class CheckoutCoordinator {
             try {
                 order = await this.getOrderForReference(completed);
             } catch (error) {
-                // A guest order key is conclusive. An account order can be hidden from a different customer.
-                if (completed.mode !== 'guest' || !(error instanceof ZynoSalesError) || !error.isCapabilityLost) throw error;
+                if (!(error instanceof ZynoSalesError) || !error.isCapabilityLost) throw error;
+                // A guest order key is conclusive. An account order can belong to a different customer, so keep it.
+                if (completed.mode === 'account') return null;
                 this.clearPendingForCart(completed.cartId);
                 this.clearCompletedOrder();
                 return null;
@@ -544,7 +555,13 @@ export class CheckoutCoordinator {
         const pending = this.readPendingForCart(reference.cartId);
         if (!pending || pending.cartId !== reference.cartId || !pending.paymentAttemptId || (!pending.paymentIntentId && !pending.setupIntentId)) return null;
 
-        const attempt = await this.client.getPaymentAttempt(reference.cartId, reference.cartKey, pending.paymentAttemptId);
+        let attempt: Awaited<ReturnType<ZynoSalesClient['getPaymentAttempt']>>;
+        try {
+            attempt = await this.client.getPaymentAttempt(reference.cartId, reference.cartKey, pending.paymentAttemptId);
+        } catch (error) {
+            if (error instanceof ZynoSalesError && error.isCapabilityLost) return null;
+            throw error;
+        }
         this.paymentAttemptId = attempt.id;
         this.paymentAttemptStatus = attempt.status;
         this.emit();
@@ -764,6 +781,12 @@ export class CheckoutCoordinator {
         const snapshot = this.getSnapshot();
         for (const listener of this.listeners) listener(snapshot);
     }
+}
+
+/** Whether an account order can't be read with the current sign-in, as opposed to a failed request. */
+function isOrderHidden(error: unknown): boolean {
+    return error instanceof ZynoSalesError
+        && (error.status === 401 || error.isCapabilityLost || error.code === 'CUSTOMER_SESSION_REQUIRED');
 }
 
 function createIdempotencyKey(): string {

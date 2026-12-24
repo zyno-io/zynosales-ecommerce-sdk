@@ -747,9 +747,9 @@ describe('CheckoutCoordinator', () => {
         expect(JSON.stringify(orphan)).not.toContain('orderKey');
 
         cart.clear();
-        await expect(checkout.recoverPayment()).rejects.toMatchObject({ status: 404 });
+        expect(await checkout.recoverPayment()).toBeNull();
 
-        expect(getCustomerOrder.mock.calls.map(([orderId]) => orderId)).toEqual(['new-account-cart', 'old-account-cart']);
+        expect(new Set(getCustomerOrder.mock.calls.map(([orderId]) => orderId))).toEqual(new Set(['new-account-cart', 'old-account-cart']));
         expect(storage.getItem('payment:orphan-account')).not.toBeNull();
         expect(JSON.parse(storage.getItem('payment')!).cartId).toBe('new-account-cart');
         expect(getPaymentAttempt).not.toHaveBeenCalled();
@@ -803,6 +803,57 @@ describe('CheckoutCoordinator', () => {
 
         expect(afterOrderCompleted).toHaveBeenCalledOnce();
         expect(storage.getItem('payment')).toBeNull();
+    });
+
+    it.each([
+        ['hidden', () => { throw new ZynoSalesError('Not found', { status: 404 }); }],
+        ['signed out', () => { throw new ZynoSalesError('Sign in', { code: 'CUSTOMER_SESSION_REQUIRED' }); }],
+        ['unpaid', () => ({ ...paidOrder('cart-a'), status: 'payment_pending' }) as Order]
+    ])("recovers the current order past another customer's %s payment", async (_name, readOther) => {
+        const account = { bound: true, policyId: 'policy-1', policyRevision: 3, orderHistoryScope: 'ecomm' } as const;
+        const first = cartResponse('cart-a');
+        first.cart.customer = account;
+        const second = cartResponse('cart-b');
+        second.cart.customer = account;
+        const storage = new TestStorage();
+        const client = { getCustomerOrder: vi.fn(async (id: string) => id === 'cart-a' ? readOther() : paidOrder(id)) } as unknown as ZynoSalesClient;
+        const { cart, checkout } = checkoutFixture(client, storage);
+        cart.accept(first);
+        storage.setItem('payment', JSON.stringify({ cartId: 'cart-a', idempotencyKey: 'idem-a', paymentAttemptId: 'attempt-a' }));
+        checkout.detachAccountCartForLogout();
+        cart.accept(second);
+
+        expect(await checkout.recoverPayment()).toMatchObject({ id: 'cart-b', status: 'paid' });
+        expect(JSON.parse(storage.getItem('payment:orphan-account')!).items).toHaveLength(1);
+    });
+
+    it("keeps a lost account payment when the next customer changes the cart", async () => {
+        const response = cartResponse('cart-a');
+        response.cart.customer = { bound: true, policyId: 'policy-1', policyRevision: 3, orderHistoryScope: 'ecomm' };
+        const storage = new TestStorage();
+        storage.setItem('payment', JSON.stringify({ cartId: 'cart-a', idempotencyKey: 'idem-a', paymentAttemptId: 'attempt-a' }));
+        const afterOrderCompleted = vi.fn();
+        const client = {
+            getCart: vi.fn().mockRejectedValue(new ZynoSalesError('Closed', { status: 404 })),
+            getCustomerOrder: vi.fn(async () => paidOrder('cart-a'))
+        } as unknown as ZynoSalesClient;
+        const { cart, checkout } = checkoutFixture(client, storage, 'payment', { afterOrderCompleted });
+        cart.accept(response);
+        await cart.restore();
+        checkout.detachAccountCartForLogout();
+        checkout.invalidatePayment();
+        expect(await checkout.recoverPayment()).toMatchObject({ id: 'cart-a' });
+        expect(afterOrderCompleted).toHaveBeenCalledOnce();
+    });
+
+    it('does not block startup when a payment attempt no longer exists', async () => {
+        const storage = new TestStorage();
+        storage.setItem('payment', JSON.stringify({ cartId: 'cart-1', idempotencyKey: 'idem-1', paymentAttemptId: 'attempt-1', paymentIntentId: 'intent-1' }));
+        const gone = vi.fn().mockRejectedValue(new ZynoSalesError('Gone', { status: 404 }));
+        const { cart, checkout } = checkoutFixture({ getCart: gone, getOrder: gone, getPaymentAttempt: gone } as unknown as ZynoSalesClient, storage);
+        cart.accept(cartResponse('cart-1'));
+        expect(await checkout.recoverPayment()).toBeNull();
+        expect((await cart.restore()).hasCart).toBe(false);
     });
 
     it('forgets a guest cart that ended without an order', async () => {

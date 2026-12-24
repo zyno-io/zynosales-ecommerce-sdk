@@ -142,62 +142,76 @@ export class CustomerAuth {
         return this.run(async () => {
             await this.config();
             const record = this.readPersistedRecord();
-            if (!record) {
-                this.clearActiveRecord();
-                this.state = 'uninitialized';
-                return this.getSnapshot();
-            }
-            if (isPastFinalExpiry(record.session)) {
-                this.clearPersistedRecords(record);
-                this.state = 'expired';
-                this.emit();
-                return this.getSnapshot();
-            }
-            if (!this.matchesCurrentContext(record) || (this.configuredOptions && !sameOptions(record.session.policy.options, this.configuredOptions))) {
-                this.clearPersistedRecords(record);
-                this.state = 'expired';
-                throw policyMismatch();
-            }
-
-            this.client.setCustomerSessionSecret(null);
-            const generation = this.sessionGeneration;
-            let current: Awaited<ReturnType<ZynoSalesClient['getCustomerSession']>>;
+            if (!record?.restricted || !this.readRegularRecord()) return this.restoreRecord(record);
+            // A resumed cart sits on top of the regular sign-in. Once it ends, go back to that sign-in.
             try {
-                current = await this.client.getCustomerSession(record.sessionSecret);
+                const restored = await this.restoreRecord(record);
+                if (restored.state !== 'expired') return restored;
             } catch (error) {
-                const normalized = error instanceof ZynoSalesError ? error : null;
-                if (normalized?.status === 401 || normalized?.status === 409) {
-                    this.clearPersistedRecords(record);
-                    this.state = 'expired';
-                }
-                throw error;
+                if (this.state !== 'expired') throw error;
             }
-            if (generation !== this.sessionGeneration || !this.isCurrentSavedSession(record)) {
-                this.sessionGeneration++;
-                this.clearActiveRecord();
-                this.state = 'expired';
-                try {
-                    this.checkout.detachAccountCartForLogout({ preserveOtherStoredCart: true });
-                } catch {
-                    // The stale response cannot restore authority, even if cleanup storage is unavailable.
-                }
-                throw invalidatedInAnotherTab();
-            }
-            if (current.session.sessionId !== record.session.sessionId
-                || !samePolicy(current.session, record.session)
-                || current.session.targetCartId !== record.session.targetCartId) {
+            return this.restoreRecord(this.readRegularRecord());
+        });
+    }
+
+    private async restoreRecord(record: PersistedCustomerSession | null): Promise<CustomerSnapshot> {
+        if (!record) {
+            this.clearActiveRecord();
+            this.state = 'uninitialized';
+            return this.getSnapshot();
+        }
+        if (isPastFinalExpiry(record.session)) {
+            this.clearPersistedRecords(record, sameSavedSessionSnapshot);
+            this.state = 'expired';
+            this.emit();
+            return this.getSnapshot();
+        }
+        if (!this.matchesCurrentContext(record) || (this.configuredOptions && !sameOptions(record.session.policy.options, this.configuredOptions))) {
+            this.clearPersistedRecords(record);
+            this.state = 'expired';
+            throw policyMismatch();
+        }
+
+        this.client.setCustomerSessionSecret(null);
+        const generation = this.sessionGeneration;
+        let current: Awaited<ReturnType<ZynoSalesClient['getCustomerSession']>>;
+        try {
+            current = await this.client.getCustomerSession(record.sessionSecret);
+        } catch (error) {
+            const normalized = error instanceof ZynoSalesError ? error : null;
+            if (normalized?.status === 401 || normalized?.status === 409) {
                 this.clearPersistedRecords(record);
                 this.state = 'expired';
-                throw policyMismatch();
+                // Coming back after a break is ordinary, not a failure.
+                if (normalized.status === 401 && isLocallyExpired(record.session)) return this.getSnapshot();
             }
-            this.record = { ...record, session: persistedSession(current.session) };
-            this.session = current.session;
-            this.writeRecord(this.record);
-            this.client.setCustomerSessionSecret(record.sessionSecret);
-            this.state = stateForSession(current.session);
-            this.lastError = null;
-            return this.getSnapshot();
-        });
+            throw error;
+        }
+        if (generation !== this.sessionGeneration || !this.isCurrentSavedSession(record)) {
+            this.sessionGeneration++;
+            this.clearActiveRecord();
+            this.state = 'expired';
+            try {
+                this.checkout.detachAccountCartForLogout({ preserveOtherStoredCart: true });
+            } catch {
+                // The stale response cannot restore authority, even if cleanup storage is unavailable.
+            }
+            throw invalidatedInAnotherTab();
+        }
+        if (current.session.sessionId !== record.session.sessionId
+            || !samePolicy(current.session, record.session)
+            || current.session.targetCartId !== record.session.targetCartId) {
+            this.clearPersistedRecords(record);
+            this.state = 'expired';
+            throw policyMismatch();
+        }
+        this.record = { ...record, session: persistedSession(current.session) };
+        this.session = current.session;
+        this.writeRecord(this.record);
+        this.client.setCustomerSessionSecret(customerSecret(current.session, record.sessionSecret));
+        this.state = stateForSession(current.session);
+        this.lastError = null;
+        return this.getSnapshot();
     }
 
     /** Starts password login. The request is never automatically retried. */
@@ -597,9 +611,13 @@ export class CustomerAuth {
             this.lastError = null;
             this.emit();
             try {
+                // Loaded first: configuration decides where the session is saved, and the link works only once.
+                await this.config();
                 const grant = await exchange();
                 const previous = this.record ?? this.readPersistedRecord();
+                const underlying = this.readRegularRecord();
                 if (previous) this.clearPersistedRecords(previous);
+                if (underlying) this.removeStoredRecordIfSame(this.storage, underlying);
                 this.acceptGrant(grant, true);
                 return this.getSnapshot();
             } catch (error) {
@@ -616,7 +634,8 @@ export class CustomerAuth {
         const record = this.record;
         if (!record || !this.session || !this.matchesCurrentContext(record)) throw new ZynoSalesError('Initialize or restore a customer session first.', { code: 'CUSTOMER_SESSION_REQUIRED' });
         if (isPastFinalExpiry(record.session)) {
-            this.clearPersistedRecords(record);
+            // Another tab may have saved a newer copy that is still valid.
+            this.clearPersistedRecords(record, sameSavedSessionSnapshot);
             this.state = 'expired';
             throw new ZynoSalesError('Your customer session has expired.', { status: 401, code: 'REAUTHENTICATION_REQUIRED' });
         }
@@ -665,7 +684,7 @@ export class CustomerAuth {
         this.session = grant.session;
         this.registrationProof = null;
         this.persistRecord(record);
-        this.client.setCustomerSessionSecret(grant.sessionSecret);
+        this.client.setCustomerSessionSecret(customerSecret(grant.session, grant.sessionSecret));
         this.state = stateForSession(grant.session);
         this.lastError = null;
         this.emit();
@@ -707,16 +726,16 @@ export class CustomerAuth {
             && record.keyIdentity === this.keyIdentity && record.origin === currentOrigin();
     }
 
-    private clearPersistedRecords(expected: PersistedCustomerSession): void {
-        this.removeStoredRecordIfSame(this.storage, expected);
-        this.removeStoredRecordIfSame(this.restrictedStorage, expected);
+    private clearPersistedRecords(expected: PersistedCustomerSession, same = sameSavedSessionIdentity): void {
+        this.removeStoredRecordIfSame(this.storage, expected, same);
+        this.removeStoredRecordIfSame(this.restrictedStorage, expected, same);
         this.clearActiveRecord();
     }
 
-    private removeStoredRecordIfSame(storage: ZynoSalesStorage, expected: PersistedCustomerSession): void {
+    private removeStoredRecordIfSame(storage: ZynoSalesStorage, expected: PersistedCustomerSession, same = sameSavedSessionIdentity): void {
         try {
             const stored = this.readFromStorage(storage);
-            if (stored && sameSavedSessionSnapshot(stored, expected)) storage.removeItem(this.storageKey);
+            if (stored && same(stored, expected)) storage.removeItem(this.storageKey);
         } catch {
             // A failed read cannot authorize deleting another tab's saved session.
         }
@@ -799,6 +818,11 @@ function requireAccountPassword(options: ISalesEcommCustomerAuthOptions, passwor
     if (password === undefined) return requireOption(options, 'otpLogin');
     requireOption(options, 'createPassword');
     requireOption(options, 'passwordLogin');
+}
+
+/** Cart and order calls accept only a signed-in session. Without one they raise CUSTOMER_SESSION_REQUIRED. */
+function customerSecret(session: ISalesEcommCustomerSession, secret: string): string | null {
+    return session.phase === 'authenticated' ? secret : null;
 }
 
 function stateForSession(session: ISalesEcommCustomerSession): CustomerSnapshot['state'] {

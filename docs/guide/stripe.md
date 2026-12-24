@@ -165,9 +165,10 @@ cart is gone once it does. If you restore the cart first, the SDK keeps the orde
 reference so `recoverPayment()` still finds the order. Don't change the cart
 before recovering: that clears the reference.
 
-`recoverPayment()` returns `null` when no completed order was found. For an
-account cart, the original customer must be signed in; otherwise it raises
-`CUSTOMER_SESSION_REQUIRED`.
+`recoverPayment()` returns `null` when no paid order was found. For an account
+cart, the original customer must be signed in; otherwise it raises
+`CUSTOMER_SESSION_REQUIRED`. Show sign-in, then recover again before restoring
+the cart.
 
 Recovery checks for an already-paid order, then checks a persisted payment
 attempt, including SetupIntent references. Authorized or recorded attempts are confirmed with Sales. Failed or

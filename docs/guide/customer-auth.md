@@ -260,22 +260,28 @@ If checkout was interrupted, restore customer sign-in first, then check the
 payment result, then restore the cart:
 
 ```ts
-await startCustomerSession();
-
-try {
-    const order = await storefront.checkout.recoverPayment();
-    if (order) showReceipt(order);
-} catch (error) {
-    if (!(error instanceof ZynoSalesError)) throw error;
-    if (error.code === 'CUSTOMER_SESSION_REQUIRED') showSignIn(); // Recover again after sign-in.
-    else if (error.code !== 'NO_ACTIVE_CART') throw error; // NO_ACTIVE_CART: nothing to recover.
+async function continueCheckout() {
+    try {
+        const order = await storefront.checkout.recoverPayment();
+        if (order) showReceipt(order);
+    } catch (error) {
+        if (!(error instanceof ZynoSalesError)) throw error;
+        if (error.code === 'CUSTOMER_SESSION_REQUIRED') {
+            showSignIn(); // Call continueCheckout() again after sign-in.
+            return;
+        }
+        if (error.code !== 'NO_ACTIVE_CART') throw error; // NO_ACTIVE_CART: nothing to recover.
+    }
+    await storefront.cart.restore();
 }
-await storefront.cart.restore();
+
+await startCustomerSession();
+await continueCheckout();
 ```
 
 If sign-in has expired, `startCustomerSession()` calls `resumeCart()`. Show your
-sign-in form, then recover the payment once the customer signs in. This lets the
-original customer finish that checkout.
+sign-in form, then call `continueCheckout()` once the customer signs in. This
+lets the original customer finish that checkout.
 
 A resumed session covers only that cart, and its state stays `cart-resume` even
 after the order completes. To open the full account or order history, finish the

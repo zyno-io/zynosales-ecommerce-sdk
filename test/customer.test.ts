@@ -660,6 +660,64 @@ describe('CustomerAuth', () => {
         await expect(customer.getOrders()).resolves.toMatchObject({ items: [] });
     });
 
+    it('asks for sign-in, without a request, when a resumed cart needs its customer', async () => {
+        const { customer, checkout } = signInStorefront(path => path.endsWith('/resume-cart')
+            ? Response.json({ session: { ...session(), targetCartId: 'cart-1' }, sessionSecret: 'resume-secret', rotated: false }) : undefined, true);
+        await customer.restore();
+        await customer.resumeCart();
+        await expect(checkout.recoverPayment()).rejects.toMatchObject({ code: 'CUSTOMER_SESSION_REQUIRED' });
+        expect(customer.getSnapshot().state).toBe('cart-resume');
+    });
+
+    it('finishes a password reset when configuration is read after the link is opened', async () => {
+        const recovery = { ...session(), phase: 'recovery' as const };
+        const storefront = signInStorefront(path => path.endsWith('/password-reset/exchange')
+            ? Response.json({ session: recovery, sessionSecret: 'recovery-secret', rotated: false }) : undefined);
+        await storefront.customer.exchangePasswordReset('token');
+        await storefront.getConfig();
+        expect((await storefront.customer.completePasswordReset('New-password-1')).state).toBe('expired');
+        expect((await storefront.customer.initialize()).state).toBe('anonymous');
+    });
+
+    it('removes a saved sign-in that another tab renewed', async () => {
+        const { customer, customerStorage } = signInStorefront(() => undefined);
+        await customer.initialize();
+        await customer.passwordLogin({ email: 'jamie@example.test', password: 'test-password' });
+        const [key, value] = [...customerStorage.values][0]!;
+        const record = JSON.parse(value);
+        record.session.idleExpiresAt = new Date(Date.now() + 45 * 60_000).toISOString();
+        customerStorage.setItem(key, JSON.stringify(record));
+        await customer.logout();
+        expect(customerStorage.values.size).toBe(0);
+    });
+
+    it('reports an idle session as expired instead of failing', async () => {
+        const { customer, customerStorage } = signInStorefront((path, request) => path.endsWith('/sessions/current') && request.method === 'GET'
+            ? Response.json({ error: 'REAUTHENTICATION_REQUIRED' }, { status: 401 }) : undefined);
+        await customer.initialize();
+        await customer.passwordLogin({ email: 'jamie@example.test', password: 'test-password' });
+        const [key, value] = [...customerStorage.values][0]!;
+        const record = JSON.parse(value);
+        record.session.idleExpiresAt = new Date(Date.now() - 1_000).toISOString();
+        customerStorage.setItem(key, JSON.stringify(record));
+        expect((await customer.restore()).state).toBe('expired');
+        expect(customerStorage.values.size).toBe(0);
+    });
+
+    it('returns to the regular sign-in once a resumed cart session ends', async () => {
+        const { customer } = signInStorefront((path, request) => {
+            if (path.endsWith('/resume-cart')) return Response.json({ session: { ...session(), sessionId: 'resume', targetCartId: 'cart-1' }, sessionSecret: 'resume-secret', rotated: false });
+            if (!path.endsWith('/sessions/current') || request.method !== 'GET') return undefined;
+            return request.headers.get('x-zs-customer-session') === 'resume-secret'
+                ? Response.json({ error: 'AUTH_POLICY_MISMATCH' }, { status: 409 })
+                : Response.json({ session: session('authenticated') });
+        }, true);
+        await customer.initialize();
+        await customer.passwordLogin({ email: 'jamie@example.test', password: 'test-password' });
+        await customer.resumeCart();
+        expect((await customer.restore()).state).toBe('authenticated');
+    });
+
     it('reuses a verified registration code after a rejected password', async () => {
         const calls: string[] = [];
         const { customer } = signInStorefront(path => {
