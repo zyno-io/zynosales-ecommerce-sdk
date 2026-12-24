@@ -38,6 +38,7 @@ export default defineConfig({
                     text: 'Operate safely',
                     items: [
                         { text: 'State, recovery, and errors', link: '/guide/state-and-errors' },
+                        { text: 'Error codes', link: '/guide/error-codes' },
                         { text: 'Customer accounts', link: '/guide/customer-auth' },
                         { text: 'Server handoff', link: '/guide/server-handoff' }
                     ]
@@ -80,6 +81,7 @@ export default defineConfig({
                         { text: 'StoreProduct', link: '/api/index/type-aliases/StoreProduct' },
                         { text: 'StorefrontConfig', link: '/api/index/type-aliases/StorefrontConfig' },
                         { text: 'PublicError', link: '/api/index/type-aliases/PublicError' },
+                        { text: 'ZynoSalesErrorCode', link: '/api/index/type-aliases/ZynoSalesErrorCode' },
                         { text: 'ZynoSalesStorage', link: '/api/index/interfaces/ZynoSalesStorage' }
                     ]
                 },

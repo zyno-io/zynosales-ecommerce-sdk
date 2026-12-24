@@ -561,6 +561,52 @@ describe('CustomerAuth', () => {
         expect(cartStorage.getItem(`${base}:tenant-1:cart`)).toContain('guest-order-key');
     });
 
+    it('ends a session only when a customer call is rejected and keeps its account cart for resumeCart', async () => {
+        const customerStorage = new TestStorage();
+        const cartStorage = new TestStorage();
+        const fetch: typeof globalThis.fetch = vi.fn(async input => {
+            const request = new Request(input);
+            const path = new URL(request.url).pathname;
+            if (path.endsWith('/config')) return Response.json(configResponse());
+            if (path.endsWith('/sessions/resume-cart')) {
+                return Response.json({ session: { ...session(), targetCartId: 'account-cart' }, sessionSecret: 'resume-secret', rotated: false }, { status: 201 });
+            }
+            if (path.endsWith('/sessions')) return Response.json({ session: session(), sessionSecret: 'anonymous-secret', rotated: false });
+            if (path.endsWith('/auth/password')) {
+                return Response.json({ session: session('authenticated'), sessionSecret: 'authenticated-secret', rotated: true });
+            }
+            return Response.json({ error: 'REAUTHENTICATION_REQUIRED' }, { status: 401 });
+        });
+        const storefront = createZynoSales({
+            apiBase: 'https://sales.example', publishableKey: 'zs_pk_test', storage: cartStorage,
+            sessionStorage: new TestStorage(), customerStorage, customer: { options }, fetch
+        });
+        await storefront.customer.initialize();
+        await storefront.customer.passwordLogin({ email: 'shopper@example.test', password: 'test-password' });
+        storefront.cart.accept({
+            cartId: 'account-cart', cartKey: 'account-cart-secret',
+            cart: { customer: { bound: true, policyId: 'policy-1', policyRevision: 3, orderHistoryScope: 'ecomm' } }
+        } as never);
+
+        await expect(storefront.cart.refresh()).rejects.toMatchObject({ code: 'REAUTHENTICATION_REQUIRED', status: 401 });
+
+        expect(storefront.cart.getSnapshot().lastError).toMatchObject({ code: 'REAUTHENTICATION_REQUIRED', message: 'Sign in to continue.' });
+        expect(storefront.customer.getSnapshot().state).toBe('authenticated');
+        expect(customerStorage.values.size).toBe(1);
+
+        await expect(storefront.customer.getOrders()).rejects.toMatchObject({ code: 'REAUTHENTICATION_REQUIRED', status: 401 });
+
+        expect(storefront.customer.getSnapshot()).toMatchObject({
+            state: 'expired', lastError: { kind: 'api', code: 'REAUTHENTICATION_REQUIRED', message: 'Sign in to continue.' }
+        });
+        expect(customerStorage.values.size).toBe(0);
+        expect(storefront.cart.getSnapshot()).toMatchObject({ hasCart: true, mode: 'account' });
+        await expect(storefront.customer.resumeCart()).resolves.toMatchObject({ state: 'cart-resume' });
+        await expect(storefront.cart.refresh()).rejects.toMatchObject({ code: 'REAUTHENTICATION_REQUIRED' });
+        await expect(storefront.customer.passwordLogin({ email: 'shopper@example.test', password: 'test-password' }))
+            .resolves.toMatchObject({ state: 'authenticated' });
+    });
+
     it('keeps registration codes and one-use proofs out of session storage', async () => {
         const customerStorage = new TestStorage();
         const calls: Array<{ path: string; body: unknown }> = [];

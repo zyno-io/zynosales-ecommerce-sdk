@@ -237,6 +237,21 @@ storefront settings decide whether the list includes online orders only or
 orders from all sales channels. Use `orders.nextCursor` in the next `getOrders()`
 call to load another page.
 
+## Handle account errors
+
+Failed account calls reject with a `ZynoSalesError` whose `code` tells you what
+to show, such as `INVALID_OR_EXPIRED_CODE` or `PASSWORD_POLICY_VIOLATION`. See
+[error codes](./error-codes#customer-account-codes) for the full list and an
+example form handler.
+
+To help customers choose an accepted password the first time, show the rules
+from `(await storefront.getConfig()).customerAuth.passwordRequirements`.
+
+When Zyno rejects the session in an account call, the SDK clears the saved
+sign-in and reports `state: 'expired'`. If `cart.getSnapshot().mode` is still
+`'account'`, offer `resumeCart()` along with a way to start a new cart. See
+[account carts](./error-codes#account-carts).
+
 ## Sign out
 
 ```ts
@@ -254,6 +269,16 @@ can be checked explicitly after the original customer signs in again.
 `customer.getSnapshot()` and `customer.subscribe(...)` give you the current
 state, available actions, expiry, and any error to display. Passwords, email
 codes, and session tokens are never included in those snapshots.
+
+### Showing the customer's name and email
+
+The SDK manages the customer session, but Zyno doesn't currently return the
+customer's name or email with it. They aren't in the snapshot, including after
+`restore()`. If your account menu needs them, keep the values the customer
+entered in your own page state, and clear them when the customer signs out or
+the session expires. Treat them as display text only, never as
+proof of who is signed in. After a reload, fall back to a neutral label such as
+“My account.”
 
 Pass passwords and codes straight from your forms to the SDK, then clear the
 fields. Keep them out of logs, analytics, and URLs. Serve your storefront over

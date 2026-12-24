@@ -227,7 +227,7 @@ export class CheckoutCoordinator {
             let pending = this.readPending();
             if (pending?.cartId !== reference.cartId) {
                 if (pending && !this.readOrphanAccountPayments().some(orphan => orphan.pending.cartId === pending?.cartId)) {
-                    throw new ZynoSalesError('Recover the earlier payment outcome before replacing its recovery marker.');
+                    throw new ZynoSalesError('Recover the earlier payment outcome before replacing its recovery marker.', { code: 'PAYMENT_RECOVERY_REQUIRED' });
                 }
                 this.clearPending();
                 pending = null;
@@ -254,7 +254,7 @@ export class CheckoutCoordinator {
                     await this.cartSession.refresh();
                     const refreshed = this.requireCart();
                     if (cart.pricingRevision !== undefined && (cart.pricingRevision !== refreshed.pricingRevision || cart.priceTotal !== refreshed.priceTotal)) {
-                        throw new ZynoSalesError('Cart pricing changed. Review the updated cart before payment.', { status: 409 });
+                        throw new ZynoSalesError('Cart pricing changed. Review the updated cart before payment.', { status: 409, code: 'CART_PRICING_CHANGED' });
                     }
                 }
 
@@ -365,7 +365,7 @@ export class CheckoutCoordinator {
             const reference = activeReference
                 ? completedReference(activeReference, activeReference.cartId)
                 : this.completedOrderReference;
-            if (!reference) throw new ZynoSalesError('There is no completed order.');
+            if (!reference) throw new ZynoSalesError('There is no completed order.', { code: 'NO_COMPLETED_ORDER' });
 
             const order = await this.getOrderForReference(reference);
             if (order.status === 'paid') await this.finish(order, reference);
@@ -486,7 +486,7 @@ export class CheckoutCoordinator {
 
         if (!this.cartSession.getSnapshot().hasCart) {
             const completed = this.completedOrderReference;
-            if (!completed) throw new ZynoSalesError('There is no active cart.');
+            if (!completed) throw new ZynoSalesError('There is no active cart.', { code: 'NO_ACTIVE_CART' });
             const order = await this.getOrderForReference(completed);
             if (order.status === 'paid') {
                 await this.finish(order, completed);
@@ -558,7 +558,7 @@ export class CheckoutCoordinator {
 
     private requireCart(): Cart {
         const cart = this.cartSession.getSnapshot().cart;
-        if (!cart) throw new ZynoSalesError('There is no loaded cart.');
+        if (!cart) throw new ZynoSalesError('There is no loaded cart.', { code: 'CART_NOT_LOADED' });
         return cart;
     }
 
@@ -734,7 +734,7 @@ export class CheckoutCoordinator {
 
 function createIdempotencyKey(): string {
     if (globalThis.crypto?.randomUUID) return globalThis.crypto.randomUUID();
-    throw new ZynoSalesError('The current runtime does not support crypto.randomUUID().');
+    throw new ZynoSalesError('The current runtime does not support crypto.randomUUID().', { code: 'UNSUPPORTED_RUNTIME' });
 }
 
 function completedOrderStorageKey(pendingPaymentKey: string): string {

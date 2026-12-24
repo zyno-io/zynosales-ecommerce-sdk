@@ -101,7 +101,7 @@ export class CartSession {
         return this.enqueue(async () => {
             if (this.reference && !this.cart) {
                 await this.restoreInternal();
-                if (!this.reference) throw new ZynoSalesError('Your saved cart is no longer available.', { status: 404 });
+                if (!this.reference) throw new ZynoSalesError('Your saved cart is no longer available.', { status: 404, code: 'NO_ACTIVE_CART' });
             }
             const current = this.cart ? this.toItemInputs() : [];
             const existing = current.find(
@@ -214,7 +214,7 @@ export class CartSession {
 
     /** @internal Returns current capabilities for generated Sales calls. */
     public requireReference(): CartReference {
-        if (!this.reference) throw new ZynoSalesError('There is no active cart.');
+        if (!this.reference) throw new ZynoSalesError('There is no active cart.', { code: 'NO_ACTIVE_CART' });
         return this.reference;
     }
 
@@ -252,7 +252,7 @@ export class CartSession {
 
     private async replaceItems(items: CartItemInput[]): Promise<CartSnapshot> {
         if (items.some(item => !item.productId || item.qty < 1 || !Number.isFinite(item.qty))) {
-            throw new ZynoSalesError('Each cart item must have a productId and a quantity of at least one.');
+            throw new ZynoSalesError('Each cart item must have a productId and a quantity of at least one.', { code: 'INVALID_CART_ITEM' });
         }
 
         if (items.length === 0) {
@@ -262,7 +262,7 @@ export class CartSession {
 
         if (this.reference && !this.cart) {
             await this.restoreInternal();
-            if (!this.reference) throw new ZynoSalesError('Your saved cart is no longer available.', { status: 404 });
+            if (!this.reference) throw new ZynoSalesError('Your saved cart is no longer available.', { status: 404, code: 'NO_ACTIVE_CART' });
         }
         const revision = this.cart?.pricingRevision;
         const revisioned = this.reference ? revision !== undefined : this.automaticPromotions;
@@ -276,7 +276,7 @@ export class CartSession {
             this.accept(response);
             this.notifyMutation();
             if (revisioned && (response.cart.pricingRevision === undefined || response.cart.items.some(item => !item.selectionId))) {
-                throw new ZynoSalesError('Sales did not acknowledge revision-aware cart pricing. Update the server or disable automaticPromotions.', { status: 422 });
+                throw new ZynoSalesError('Sales did not acknowledge revision-aware cart pricing. Update the server or disable automaticPromotions.', { status: 422, code: 'INVALID_SALES_RESPONSE' });
             }
             return this.getSnapshot();
         } catch (error) {
@@ -344,7 +344,7 @@ export class CartSession {
     }
 
     private toItemInputs(targetId?: string, targetQuantity?: number): CartItemInput[] {
-        if (!this.cart) throw new ZynoSalesError('Load the cart before changing an individual cart item.');
+        if (!this.cart) throw new ZynoSalesError('Load the cart before changing an individual cart item.', { code: 'CART_NOT_LOADED' });
 
         return this.cart.items.flatMap(item => {
             const quantity = item.id === targetId ? targetQuantity : item.qty;
@@ -399,12 +399,12 @@ export class CartSession {
 
 function referenceFromResponse(response: CartResponse, existing: CartReference | null): CartReference {
     const cartKey = response.cartKey ?? existing?.cartKey;
-    if (!cartKey) throw new ZynoSalesError('Sales did not return the cart capability required to continue checkout.');
+    if (!cartKey) throw new ZynoSalesError('Sales did not return the cart capability required to continue checkout.', { code: 'INVALID_SALES_RESPONSE' });
 
     const customer = response.cart.customer;
     if (customer.bound) {
         if (!customer.policyId || customer.policyRevision === null || !customer.orderHistoryScope) {
-            throw new ZynoSalesError('Sales returned incomplete account checkout state.');
+            throw new ZynoSalesError('Sales returned incomplete account checkout state.', { code: 'INVALID_SALES_RESPONSE' });
         }
         const accountReference: AccountCartReference = {
             version: 2,
@@ -430,9 +430,9 @@ function referenceFromResponse(response: CartResponse, existing: CartReference |
         return accountReference;
     }
 
-    if (existing?.mode === 'account') throw new ZynoSalesError('Sales no longer reports the saved account binding.');
+    if (existing?.mode === 'account') throw new ZynoSalesError('Sales no longer reports the saved account binding.', { code: 'INVALID_SALES_RESPONSE' });
     const orderKey = response.orderKey ?? (existing?.mode === 'guest' ? existing.orderKey : undefined);
-    if (!orderKey) throw new ZynoSalesError('Sales did not return the order capability required to continue guest checkout.');
+    if (!orderKey) throw new ZynoSalesError('Sales did not return the order capability required to continue guest checkout.', { code: 'INVALID_SALES_RESPONSE' });
     const guestReference: GuestCartReference = { version: 1, mode: 'guest', cartId: response.cartId, cartKey, orderKey };
     return guestReference;
 }
@@ -452,5 +452,5 @@ function sameCartReference(left: CartReference, right: CartReference): boolean {
 
 function createSelectionId(): string {
     if (globalThis.crypto?.randomUUID) return globalThis.crypto.randomUUID();
-    throw new ZynoSalesError('The current runtime does not support crypto.randomUUID().');
+    throw new ZynoSalesError('The current runtime does not support crypto.randomUUID().', { code: 'UNSUPPORTED_RUNTIME' });
 }

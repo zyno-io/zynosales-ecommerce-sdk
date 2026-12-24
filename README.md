@@ -66,6 +66,7 @@ and [Stripe guide](https://zyno-io.github.io/zynosales-ecommerce-sdk/guide/strip
 - [Stripe and order completion](https://zyno-io.github.io/zynosales-ecommerce-sdk/guide/stripe)
 - [Lifecycle hooks](https://zyno-io.github.io/zynosales-ecommerce-sdk/guide/hooks)
 - [State, recovery, and errors](https://zyno-io.github.io/zynosales-ecommerce-sdk/guide/state-and-errors)
+- [Error codes](https://zyno-io.github.io/zynosales-ecommerce-sdk/guide/error-codes)
 - [Server handoff](https://zyno-io.github.io/zynosales-ecommerce-sdk/guide/server-handoff)
 - [API reference](https://zyno-io.github.io/zynosales-ecommerce-sdk/api/)
 
