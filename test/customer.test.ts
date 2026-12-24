@@ -561,6 +561,100 @@ describe('CustomerAuth', () => {
         expect(cartStorage.getItem(`${base}:tenant-1:cart`)).toContain('guest-order-key');
     });
 
+    it('discards account data that arrives after another tab signs out', async () => {
+        const localStorage = new TestStorage();
+        const storageListeners = new Set<(event: StorageEvent) => void>();
+        vi.stubGlobal('window', {
+            localStorage,
+            sessionStorage: new TestStorage(),
+            addEventListener: (_type: string, listener: (event: StorageEvent) => void) => storageListeners.add(listener),
+            removeEventListener: (_type: string, listener: (event: StorageEvent) => void) => storageListeners.delete(listener)
+        });
+        const storageKey = 'zynosales:ecommerce:https%3A%2F%2Fsales.example:tenant-1:customer';
+        const signOutElsewhere = () => {
+            const oldValue = localStorage.getItem(storageKey);
+            expect(oldValue).not.toBeNull();
+            localStorage.removeItem(storageKey);
+            const event = { key: storageKey, oldValue, newValue: null, storageArea: localStorage } as unknown as StorageEvent;
+            for (const listener of storageListeners) listener(event);
+        };
+        const fetch: typeof globalThis.fetch = vi.fn(async input => {
+            const path = new URL(new Request(input).url).pathname;
+            if (path.endsWith('/config')) return Response.json(configResponse());
+            if (path.endsWith('/sessions')) return Response.json({ session: session(), sessionSecret: 'anonymous-secret', rotated: false });
+            if (path.endsWith('/auth/password')) {
+                return Response.json({ session: session('authenticated'), sessionSecret: 'authenticated-secret', rotated: true });
+            }
+            signOutElsewhere();
+            return Response.json({ displayName: 'Jamie Buyer' });
+        });
+        try {
+            const { customer } = createZynoSales({ apiBase: 'https://sales.example', publishableKey: 'zs_pk_test', customer: { options }, fetch });
+            for (const read of [() => customer.getProfile(), () => customer.getOrders(), () => customer.getOrder('order-1')]) {
+                await customer.initialize();
+                await customer.passwordLogin({ email: 'jamie@example.test', password: 'test-password' });
+                await expect(read()).rejects.toMatchObject({ code: 'REAUTHENTICATION_REQUIRED' });
+                expect(customer.getSnapshot().state).toBe('expired');
+            }
+        } finally {
+            vi.unstubAllGlobals();
+        }
+    });
+
+    it('reads the profile only with a full sign-in and never stores or snapshots it', async () => {
+        const customerStorage = new TestStorage();
+        const profile = {
+            displayName: 'Jamie Buyer', firstName: 'Jamie', lastName: 'Buyer', email: 'jamie@example.test',
+            emails: [{ id: 'email-1', email: 'jamie@example.test', type: null, primary: true, login: true }],
+            addresses: [{
+                id: 'address-1', type: 'home', typeCustom: null, street1: '1 Primary St', street2: null,
+                city: 'Austin', state: 'TX', zip: '78701', country: 'US', primary: true
+            }]
+        };
+        const profileRequests: Request[] = [];
+        const fetch: typeof globalThis.fetch = vi.fn(async input => {
+            const request = new Request(input);
+            const path = new URL(request.url).pathname;
+            if (path.endsWith('/config')) return Response.json(configResponse());
+            if (path.endsWith('/sessions/resume-cart')) {
+                return Response.json({ session: { ...session('authenticated'), targetCartId: 'account-cart' }, sessionSecret: 'resume-secret', rotated: false }, { status: 201 });
+            }
+            if (path.endsWith('/sessions')) return Response.json({ session: session(), sessionSecret: 'anonymous-secret', rotated: false });
+            if (path.endsWith('/auth/password')) {
+                return Response.json({ session: session('authenticated'), sessionSecret: 'authenticated-secret', rotated: true });
+            }
+            if (path.endsWith('/customer/profile')) {
+                profileRequests.push(request);
+                return Response.json(profile);
+            }
+            return Response.json({ error: 'Not found' }, { status: 404 });
+        });
+        const storefront = createZynoSales({
+            apiBase: 'https://sales.example', publishableKey: 'zs_pk_test', storage: new TestStorage(),
+            sessionStorage: new TestStorage(), customerStorage, customer: { options }, fetch
+        });
+        await storefront.customer.initialize();
+        expect(storefront.customer.getSnapshot().availableActions).not.toContain('getProfile');
+        await expect(storefront.customer.getProfile()).rejects.toMatchObject({ code: 'CUSTOMER_SESSION_REQUIRED' });
+        expect(storefront.customer.getSnapshot().state).toBe('anonymous');
+        expect(profileRequests).toHaveLength(0);
+
+        await storefront.customer.passwordLogin({ email: 'jamie@example.test', password: 'test-password' });
+        expect(storefront.customer.getSnapshot().availableActions).toContain('getProfile');
+        await expect(storefront.customer.getProfile()).resolves.toEqual(profile);
+        expect(profileRequests[0]?.headers.get('x-zs-customer-session')).toBe('authenticated-secret');
+        const visible = JSON.stringify([storefront.customer.getSnapshot(), [...customerStorage.values]]);
+        expect(visible).not.toMatch(/Jamie|jamie@|Primary St/);
+
+        storefront.cart.accept({
+            cartId: 'account-cart', cartKey: 'account-cart-secret',
+            cart: { customer: { bound: true, policyId: 'policy-1', policyRevision: 3, orderHistoryScope: 'ecomm' } }
+        } as never);
+        await storefront.customer.resumeCart();
+        await expect(storefront.customer.getProfile()).rejects.toMatchObject({ code: 'INVALID_CUSTOMER_SESSION_STATE' });
+        expect(profileRequests).toHaveLength(1);
+    });
+
     it('ends a session only when a customer call is rejected and keeps its account cart for resumeCart', async () => {
         const customerStorage = new TestStorage();
         const cartStorage = new TestStorage();

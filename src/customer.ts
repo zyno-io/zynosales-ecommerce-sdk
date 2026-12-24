@@ -9,6 +9,7 @@ import type {
     ISalesEcommCustomerAuthOptions,
     ISalesEcommCustomerOrderListResponse,
     ISalesEcommCustomerOrderResponse,
+    ISalesEcommCustomerProfileResponse,
     ISalesEcommCustomerSession,
     ISalesEcommCustomerSessionGrantResponse
 } from './generated/sales';
@@ -480,12 +481,25 @@ export class CustomerAuth {
         }));
     }
 
+    /**
+     * Reads the signed-in customer's name, sign-in email, and confirmed emails and addresses.
+     *
+     * The result is personal data. It is fetched on request and never kept in snapshots or browser storage.
+     */
+    public getProfile(): Promise<ISalesEcommCustomerProfileResponse> {
+        return this.run(async () => {
+            const record = this.requireAuthenticatedRecord();
+            if (record.session.targetCartId) throw new ZynoSalesError('Cart recovery sessions cannot read the customer profile.', { code: 'INVALID_CUSTOMER_SESSION_STATE' });
+            return this.readForCurrentSession(() => this.client.getCustomerProfile(record.sessionSecret));
+        });
+    }
+
     /** Lists payer-owned customer orders using the active verified customer session. */
     public getOrders(query?: { cursor?: string; limit?: number }): Promise<ISalesEcommCustomerOrderListResponse> {
         return this.run(async () => {
             const record = this.requireAuthenticatedRecord();
             if (record.session.targetCartId) throw new ZynoSalesError('Cart recovery sessions cannot read general order history.', { code: 'INVALID_CUSTOMER_SESSION_STATE' });
-            return this.client.getCustomerOrders(record.sessionSecret, query);
+            return this.readForCurrentSession(() => this.client.getCustomerOrders(record.sessionSecret, query));
         });
     }
 
@@ -493,7 +507,7 @@ export class CustomerAuth {
     public getOrder(orderId: string): Promise<ISalesEcommCustomerOrderResponse> {
         return this.run(async () => {
             const record = this.requireAuthenticatedRecord();
-            return this.client.getCustomerOrder(orderId, record.sessionSecret);
+            return this.readForCurrentSession(() => this.client.getCustomerOrder(orderId, record.sessionSecret));
         });
     }
 
@@ -537,7 +551,7 @@ export class CustomerAuth {
         }
         if (session.phase === 'authenticated') {
             return [
-                'bindCart', 'getOrders', 'getOrder',
+                'bindCart', 'getProfile', 'getOrders', 'getOrder',
                 ...(options.changePasswordWithCurrent ? ['changePasswordWithCurrent'] : []),
                 ...(options.setPasswordWithoutCurrent ? ['requestPasswordProof', 'verifyPasswordProof', 'setPasswordWithoutCurrent'] : []),
                 ...(options.passwordRecovery ? ['requestPasswordReset'] : []),
@@ -585,10 +599,19 @@ export class CustomerAuth {
         return record;
     }
 
+    /** Discards personal data that arrives after another tab ended or replaced the session. */
+    private async readForCurrentSession<T>(read: () => Promise<T>): Promise<T> {
+        const generation = this.sessionGeneration;
+        const result = await read();
+        if (generation !== this.sessionGeneration) throw invalidatedInAnotherTab();
+        return result;
+    }
+
     private requireAuthenticatedRecord(): PersistedCustomerSession {
         const record = this.requireRecord();
         if (this.session?.phase !== 'authenticated' || !this.session.principal) {
-            throw new ZynoSalesError('Sign in to continue.', { status: 401, code: 'REAUTHENTICATION_REQUIRED' });
+            // Not REAUTHENTICATION_REQUIRED: that would end the current session, which is still usable for signing in.
+            throw new ZynoSalesError('Sign in to continue.', { code: 'CUSTOMER_SESSION_REQUIRED' });
         }
         return record;
     }

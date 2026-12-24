@@ -50,6 +50,7 @@
       "postSalesEcommCustomerAuthEmbeddedExchangeLoginEmail",
       "putSalesEcommCustomerAuthEmbeddedCompleteLoginEmail",
       "putSalesEcommCustomerAuthEmbeddedBindCart",
+      "getSalesEcommCustomerAuthEmbeddedCustomerProfile",
       "getSalesEcommCustomerAuthEmbeddedCustomerOrders",
       "getSalesEcommCustomerAuthEmbeddedCustomerOrder"
     ]

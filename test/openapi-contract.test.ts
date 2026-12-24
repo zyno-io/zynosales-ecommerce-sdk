@@ -50,6 +50,7 @@ const expectedOperationIds = [
     'postSalesEcommCustomerAuthEmbeddedExchangeLoginEmail',
     'putSalesEcommCustomerAuthEmbeddedCompleteLoginEmail',
     'putSalesEcommCustomerAuthEmbeddedBindCart',
+    'getSalesEcommCustomerAuthEmbeddedCustomerProfile',
     'getSalesEcommCustomerAuthEmbeddedCustomerOrders',
     'getSalesEcommCustomerAuthEmbeddedCustomerOrder'
 ];

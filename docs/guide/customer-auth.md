@@ -270,15 +270,37 @@ can be checked explicitly after the original customer signs in again.
 state, available actions, expiry, and any error to display. Passwords, email
 codes, and session tokens are never included in those snapshots.
 
-### Showing the customer's name and email
+### Showing the customer's name, email, and addresses
 
-The SDK manages the customer session, but Zyno doesn't currently return the
-customer's name or email with it. They aren't in the snapshot, including after
-`restore()`. If your account menu needs them, keep the values the customer
-entered in your own page state, and clear them when the customer signs out or
-the session expires. Treat them as display text only, never as
-proof of who is signed in. After a reload, fall back to a neutral label such as
-“My account.”
+Load the customer's details after they sign in, and again after `restore()`:
+
+```ts
+if (storefront.customer.getSnapshot().state === 'authenticated') {
+    const profile = await storefront.customer.getProfile();
+    showAccount(profile.displayName ?? profile.email, profile.email);
+    showSavedAddresses(profile.addresses);
+}
+```
+
+| Field | What it contains |
+| --- | --- |
+| `displayName`, `firstName`, `lastName` | The customer's name. Any of these can be `null` |
+| `email` | The verified email the customer signs in with |
+| `emails` | Every confirmed email. `primary` marks the main one and `login` marks the sign-in email |
+| `addresses` | Every confirmed postal address. `primary` marks the main one |
+
+Only confirmed details are returned, so an address the customer just entered at
+checkout might not appear yet. Either list can have no `primary` entry. Saved
+addresses can have empty fields, so check them as usual before using one for
+shipping.
+
+`getProfile()` needs a full sign-in. After `resumeCart()`, the session covers
+only that cart, so ask the customer to sign in again before showing their
+details.
+
+The profile is never added to snapshots or browser storage. Keep it in page
+state, don't log it or put it in URLs, and clear it when the customer signs out
+or the session expires.
 
 Pass passwords and codes straight from your forms to the SDK, then clear the
 fields. Keep them out of logs, analytics, and URLs. Serve your storefront over

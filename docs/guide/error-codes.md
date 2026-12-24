@@ -69,7 +69,7 @@ uppercase letters, numbers, and symbols.
 
 | Code | Status | When it happens | What to do |
 | --- | --- | --- | --- |
-| `REAUTHENTICATION_REQUIRED` | 401 | The session is missing, expired, or revoked, or it can't use the current account cart. The SDK also raises this before sending a request | Call `customer.restore()`. If it fails or the state is `uninitialized` or `expired`, call `initialize()`, then show sign-in. If a cart call failed, see [account carts](#account-carts) |
+| `REAUTHENTICATION_REQUIRED` | 401 | The session is missing, expired, or revoked, or it can't use the current account cart. The SDK also raises this when a saved session has expired or another tab changed it | Call `customer.restore()`. If it fails or the state is `uninitialized` or `expired`, call `initialize()`, then show sign-in. If a cart call failed, see [account carts](#account-carts) |
 | `AUTH_POLICY_MISMATCH` | 409 | The storefront's sign-in settings changed, or the session doesn't match the cart's settings. The SDK also raises this when saved state doesn't match | Call `refreshConfig()`, then `initialize()` and show sign-in. If a cart call failed, see [account carts](#account-carts) |
 | `STOREFRONT_CONFIG_CHANGED` | 409 | The storefront's order-history settings changed after sign-in | Call `refreshConfig()`, then `initialize()` and show sign-in. If a cart call failed, see [account carts](#account-carts) |
 | `AUTH_OPTION_DISABLED` | 403 | The account feature is off for this storefront or session. The SDK also raises this before sending a request | Hide that option. Compare your `customer.options` with `config.customerAuth.options` |
@@ -112,9 +112,9 @@ showing them to customers, except where noted.
 | `PAYMENT_RECOVERY_REQUIRED` | An earlier payment from a different cart is still recorded in this tab | Don't start another payment. Check the earlier order's outcome first |
 | `NO_COMPLETED_ORDER` | `checkout.getOrder()` was called with no active cart or completed order | Send the customer back to the store |
 | `INVALID_CUSTOMER_OPTIONS` | The `customer.options` are missing, incomplete, or conflict with each other | Set all seven options and correct the combination |
-| `CUSTOMER_SESSION_REQUIRED` | An account call, or payment recovery for an account cart, was made without a ready session | Call `customer.restore()` first, then `initialize()`, or `resumeCart()` for an account cart |
+| `CUSTOMER_SESSION_REQUIRED` | An account call, or payment recovery for an account cart, was made without a ready session or before the customer signed in | If the state is `anonymous`, show sign-in. Otherwise call `customer.restore()` first, then `initialize()`, or `resumeCart()` for an account cart |
 | `CUSTOMER_SESSION_EXISTS` | `initialize()` was called while a saved session is still valid | Call `customer.restore()` or `customer.logout()` first |
-| `INVALID_CUSTOMER_SESSION_STATE` | The action doesn't fit the current session, such as signing in twice or opening order history while resuming a cart | Use `availableActions` in the customer snapshot to choose what to offer |
+| `INVALID_CUSTOMER_SESSION_STATE` | The action doesn't fit the current session, such as signing in twice or opening the profile or order history while resuming a cart | Use `availableActions` in the customer snapshot to choose what to offer |
 | `INVALID_SALES_RESPONSE` | Zyno's response was missing data the SDK needs. Has status `422` when automatic promotions aren't supported | For `422`, set `automaticPromotions: false`. Otherwise, contact support |
 | `UNSUPPORTED_RUNTIME` | `crypto.randomUUID()` isn't available | Serve the page over HTTPS and use a supported browser |
 
