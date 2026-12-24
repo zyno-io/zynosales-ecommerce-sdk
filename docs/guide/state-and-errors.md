@@ -9,6 +9,8 @@ that boundary makes reloads, retries, SSR, and error handling predictable.
 type CartSnapshot = {
     cart: Cart | null;
     hasCart: boolean;
+    mode: 'guest' | 'account' | null;
+    customerPolicy: { policyId: string; policyRevision: number; orderHistoryScope: 'ecomm' | 'all' } | null;
     isBusy: boolean;
     lastError: PublicError | null;
 };
@@ -18,6 +20,8 @@ type CartSnapshot = {
 | --- | --- |
 | `hasCart` | A persisted cart capability exists |
 | `cart` | Last loaded authoritative cart, or `null` before restore |
+| `mode` | `'account'` when the cart is attached to a customer account |
+| `customerPolicy` | Sign-in settings an account cart was attached with |
 | `isBusy` | Cart restoration or mutation is in flight |
 | `lastError` | Safe to render; excludes capabilities and API internals |
 
@@ -36,6 +40,14 @@ type CheckoutSnapshot = {
 The completed public order remains available in the checkout snapshot after the
 SDK clears its cart. A later cart mutation resets the completed order so the
 same storefront instance can handle another purchase.
+
+## Customer snapshot
+
+`storefront.customer.getSnapshot()` reports the sign-in `state`,
+`availableActions`, `expiresAt`, `idleExpiresAt`, `isBusy`, and `lastError`. See
+[customer states](./customer-auth#customer-states) for each value and what to do
+next. Names, emails, and addresses are never in it; load them with
+[`customer.getProfile()`](./customer-auth#showing-the-customer-s-name-email-and-addresses).
 
 ## Public errors
 

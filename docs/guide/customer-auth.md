@@ -151,7 +151,8 @@ Then submit their new password:
 await storefront.customer.completePasswordReset(newPassword);
 ```
 
-After the password changes, show the normal sign-in form again. Reset links
+After the password changes, call `customer.initialize()` and show the normal
+sign-in form again. Reset links
 expire after 30 minutes and can be used once; after opening the recovery step,
 the customer has five minutes to finish.
 
@@ -162,8 +163,8 @@ Staff invitations and login-email confirmation links follow a similar pattern:
 | Account invitation | `exchangeEnrollment(token)` | `completeInvitation({ password })`; the password is optional |
 | Confirm a new login email | `exchangeLoginEmail(token)` | `completeLoginEmail()` |
 
-These methods are on `storefront.customer`. Completing either flow returns the
-customer to sign-in; it doesn't sign them in automatically.
+These methods are on `storefront.customer`. Completing either flow doesn't sign
+the customer in. Call `customer.initialize()`, then show sign-in.
 
 ## Change a password while signed in
 
@@ -185,8 +186,8 @@ await storefront.customer.replacePassword({ newPassword });
 ```
 
 This second option must be enabled for the session. A recent email-code sign-in
-also allows it for five minutes. After any password change, ask the customer to
-sign in again.
+also allows it for five minutes. Any password change signs the customer out, so
+call `customer.initialize()` and ask them to sign in again.
 
 ## Check out with an account
 
@@ -264,11 +265,71 @@ from the active checkout, so the next customer starts with a new cart. The SDK
 keeps a small payment-status reference for an interrupted account payment; it
 can be checked explicitly after the original customer signs in again.
 
+To show sign-in again on the same page, call `customer.initialize()` first. If
+the revoke request fails, `logout()` rejects, but this browser is already signed
+out.
+
 ## Connect your UI
 
 `customer.getSnapshot()` and `customer.subscribe(...)` give you the current
 state, available actions, expiry, and any error to display. Passwords, email
-codes, and session tokens are never included in those snapshots.
+codes, session tokens, names, and addresses are never included in those
+snapshots.
+
+### Customer states
+
+| `state` | Meaning | What to do next |
+| --- | --- | --- |
+| `uninitialized` | No saved session was found, or `restore()` hasn't run | Call `restore()`, then `initialize()` if it's still `uninitialized` |
+| `anonymous` | A session is ready, but nobody is signed in | Show sign-in or registration |
+| `authenticated` | The customer is signed in | Show account features |
+| `cart-resume` | The session covers one account cart. It may still need sign-in | If `availableActions` includes `bindCart`, continue checkout. Otherwise show sign-in |
+| `restricted` | A password reset, invitation, or login-email link is in progress | Show that step's form |
+| `expired` | The session ended through sign-out, expiry, a password change, or another tab | Call `initialize()`, or `resumeCart()` for an account cart |
+
+`availableActions` lists what the current session allows. Use it to decide which
+buttons to show. Two values aren't
+method names: `changePasswordWithCurrent` and `setPasswordWithoutCurrent` both
+mean `replacePassword()`, with and without `currentPassword`.
+
+### Method reference
+
+Every method rejects with a `ZynoSalesError` on failure and updates `lastError`.
+This table lists the codes specific to each one. Any call that reaches Zyno can
+also fail with `AUTH_RATE_LIMITED`, `CUSTOMER_AUTH_UNAVAILABLE`, a
+[session code](./error-codes#session-and-storefront-settings), or a network
+error.
+
+| Method | Needs state | Returns | Codes to handle |
+| --- | --- | --- | --- |
+| `restore()` | Any | Snapshot | `REAUTHENTICATION_REQUIRED`, `AUTH_POLICY_MISMATCH` |
+| `initialize()` | No valid saved session | Snapshot | `INVALID_CUSTOMER_OPTIONS`, `CUSTOMER_SESSION_EXISTS`, `AUTH_OPTION_DISABLED` |
+| `passwordLogin({ email, password })` | `anonymous`, `cart-resume` | Snapshot | `INVALID_CREDENTIALS` |
+| `requestOtp(email)` | `anonymous`, `cart-resume` | `{ challengeId, … }` | `INVALID_OR_EXPIRED_CODE` for a malformed email |
+| `verifyOtp({ challengeId, code })` | `anonymous`, `cart-resume` | Snapshot | `INVALID_OR_EXPIRED_CODE` |
+| `requestRegistration(email)` | `anonymous` | `{ challengeId, … }` | `INVALID_OR_EXPIRED_CODE` for a malformed email |
+| `completeRegistration({ challengeId, code, name, password? })` | `anonymous` | Snapshot | `INVALID_OR_EXPIRED_CODE`, `ENROLLMENT_SUPPORT_REQUIRED`, password codes |
+| `requestPasswordReset(email)` | `anonymous`, `authenticated` | `{ accepted: true }` | `AUTH_OPTION_DISABLED` |
+| `exchangePasswordReset(token)` | Any | Snapshot | `INVALID_OR_EXPIRED_CODE` |
+| `completePasswordReset(newPassword)` | `restricted` | Snapshot | `INVALID_OR_EXPIRED_CODE`, password codes |
+| `exchangeEnrollment(token)`, `exchangeLoginEmail(token)` | Any | Snapshot | `INVALID_OR_EXPIRED_CODE` |
+| `completeInvitation({ password? })` | `restricted` | Snapshot | `INVALID_OR_EXPIRED_CODE`, password codes |
+| `completeLoginEmail()` | `restricted` | Snapshot | `INVALID_OR_EXPIRED_CODE` |
+| `requestPasswordProof()` | `authenticated` | `{ challengeId, … }` | `AUTH_OPTION_DISABLED` |
+| `verifyPasswordProof({ challengeId, code })` | `authenticated` | Nothing | `INVALID_OR_EXPIRED_CODE` |
+| `replacePassword({ newPassword, currentPassword? })` | `authenticated` | Snapshot | `INVALID_CREDENTIALS`, `INVALID_OR_EXPIRED_CODE`, password codes |
+| `bindCart()` | `authenticated`, or `cart-resume` after sign-in | Nothing | `NO_ACTIVE_CART`, `CUSTOMER_SESSION_REQUIRED`, status `409` when the cart changed or was attached with different sign-in settings, status `404` when it belongs to another customer |
+| `resumeCart()` | Any, with an account cart | Snapshot | `NO_ACTIVE_CART`, `INVALID_CUSTOMER_SESSION_STATE`, status `404` when the cart can't be resumed |
+| `getProfile()` | `authenticated` | [Profile](#showing-the-customer-s-name-email-and-addresses) | `CUSTOMER_SESSION_REQUIRED`, `INVALID_CUSTOMER_SESSION_STATE` |
+| `getOrders({ cursor?, limit? })` | `authenticated` | `{ items, nextCursor }` | `CUSTOMER_SESSION_REQUIRED`, `INVALID_CUSTOMER_SESSION_STATE` |
+| `getOrder(orderId)` | `authenticated`, or `cart-resume` after sign-in | Order | `CUSTOMER_SESSION_REQUIRED`, status `404` when the order isn't theirs |
+| `logout()` | Any | Snapshot | Network errors; the browser is still signed out |
+
+A method called in the wrong state raises `CUSTOMER_SESSION_REQUIRED` or
+`INVALID_CUSTOMER_SESSION_STATE` without contacting Zyno and leaves the session
+as it was. If the saved session has run out, it raises
+`REAUTHENTICATION_REQUIRED` and the state becomes `expired`. “Password codes” are `PASSWORD_POLICY_VIOLATION`,
+`PASSWORD_COMPROMISED`, and `PASSWORD_CHECK_UNAVAILABLE`.
 
 ### Showing the customer's name, email, and addresses
 
@@ -282,21 +343,65 @@ if (storefront.customer.getSnapshot().state === 'authenticated') {
 }
 ```
 
-| Field | What it contains |
-| --- | --- |
-| `displayName`, `firstName`, `lastName` | The customer's name. Any of these can be `null` |
-| `email` | The verified email the customer signs in with |
-| `emails` | Every confirmed email. `primary` marks the main one and `login` marks the sign-in email |
-| `addresses` | Every confirmed postal address. `primary` marks the main one |
+| Field | Type | What it contains |
+| --- | --- | --- |
+| `displayName`, `firstName`, `lastName` | `string \| null` | The customer's name |
+| `email` | `string` | The verified email the customer signs in with |
+| `emails` | Array | Every confirmed email |
+| `addresses` | Array | Every confirmed postal address |
 
-Only confirmed details are returned, so an address the customer just entered at
-checkout might not appear yet. Either list can have no `primary` entry. Saved
-addresses can have empty fields, so check them as usual before using one for
-shipping.
+Each entry in `emails` has:
+
+| Field | Type | What it contains |
+| --- | --- | --- |
+| `id` | `string` | Identifies this email. It can change when the email is edited |
+| `email` | `string` | The email address |
+| `type` | `'home' \| 'work' \| null` | Its label |
+| `primary` | `boolean` | Whether it's the customer's main email |
+| `login` | `boolean` | Whether the customer signs in with it |
+
+Each entry in `addresses` has:
+
+| Field | Type | What it contains |
+| --- | --- | --- |
+| `id` | `string` | Identifies this address. It can change when the address is edited |
+| `type` | `'home' \| 'work' \| null` | Its label |
+| `typeCustom` | `string \| null` | A custom label, when there is one |
+| `street1`, `street2`, `city`, `state`, `zip` | `string \| null` | The address |
+| `country` | `string \| null` | Two-letter country code |
+| `primary` | `boolean` | Whether it's the customer's main address |
+
+The types are exported as `ISalesEcommCustomerProfileResponse`,
+`ISalesEcommCustomerProfileEmail`, and `ISalesEcommCustomerProfileAddress`.
+
+**Only confirmed details are returned.** Unconfirmed emails and addresses are
+never included, and neither are addresses checked only by a card payment. An
+address the customer just entered at checkout usually won't appear. Either list
+can be missing a `primary` entry, and `addresses` can be empty. Saved addresses
+can have empty fields, so check them before using one for shipping.
+
+The profile is read-only. The SDK has no method for changing a customer's name,
+emails, or addresses.
 
 `getProfile()` needs a full sign-in. After `resumeCart()`, the session covers
-only that cart, so ask the customer to sign in again before showing their
-details.
+only that cart, so `getProfile()` raises `INVALID_CUSTOMER_SESSION_STATE`. Start
+a regular sign-in session before showing their details.
+
+If `getProfile()` fails, keep the rest of the page working:
+
+```ts
+try {
+    showProfile(await storefront.customer.getProfile());
+} catch (error) {
+    clearProfile();
+    if (storefront.customer.getSnapshot().state === 'expired') showSignIn();
+    else showProfileUnavailable();
+}
+```
+
+If another tab signs out while the profile or orders are loading, the call
+rejects with `REAUTHENTICATION_REQUIRED` instead of returning the previous
+customer's details.
 
 The profile is never added to snapshots or browser storage. Keep it in page
 state, don't log it or put it in URLs, and clear it when the customer signs out

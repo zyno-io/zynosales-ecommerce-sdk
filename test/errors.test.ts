@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs';
+import { readFileSync, readdirSync } from 'node:fs';
 
 import { describe, expect, it } from 'vitest';
 
@@ -56,5 +56,21 @@ describe('Sales error codes', () => {
     it('documents every known code', () => {
         const guide = readFileSync(new URL('../docs/guide/error-codes.md', import.meta.url), 'utf8');
         expect(KNOWN_ERROR_CODES.filter(code => !guide.includes(`| \`${code}\` |`))).toEqual([]);
+    });
+
+    it('lists every guide page in the agent documentation index', () => {
+        const index = readFileSync(new URL('../docs/public/llms.txt', import.meta.url), 'utf8');
+        const pages = readdirSync(new URL('../docs/guide/', import.meta.url)).filter(name => name.endsWith('.md'));
+        expect(pages.filter(name => !index.includes(`/docs/guide/${name})`))).toEqual([]);
+    });
+
+    it('documents every public customer method', () => {
+        const guide = readFileSync(new URL('../docs/guide/customer-auth.md', import.meta.url), 'utf8');
+        const reference = guide.slice(guide.indexOf('### Method reference'));
+        const source = readFileSync(new URL('../src/customer.ts', import.meta.url), 'utf8');
+        const methods = [...source.matchAll(/^    public (?:async )?(\w+)\(/gm)].map(match => match[1]!)
+            .filter(name => !['constructor', 'getSnapshot', 'subscribe', 'setStorageKey'].includes(name));
+        expect(methods.length).toBeGreaterThan(20);
+        expect(methods.filter(name => !reference.includes(`\`${name}(`))).toEqual([]);
     });
 });

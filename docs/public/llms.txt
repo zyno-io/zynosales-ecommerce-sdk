@@ -1,0 +1,31 @@
+# ZynoSales eCommerce SDK
+
+> Framework-neutral TypeScript SDK (`@zyno-io/zynosales-ecommerce-sdk`) for ZynoSales storefronts. It provides catalog, cart, checkout, payment recovery, and customer accounts. Your site provides all UI.
+
+Rules for integrations:
+
+- Create one storefront with `createZynoSales({ publishableKey })`.
+- Show the prices, taxes, discounts, and totals Zyno returns. Don't calculate them.
+- Failed calls reject with `ZynoSalesError`. Branch on `error.code`, then `error.status`. Never compare `error.message`, and always keep a default branch.
+- After a failed or interrupted payment call, use `checkout.recoverPayment()`. Never start a second payment.
+- On each page, call `customer.restore()` before showing account details. Use the snapshot's `state` and `availableActions` to choose what to show.
+- `customer.getProfile()` returns the signed-in customer's name, sign-in email, and confirmed emails and addresses. Don't store or log it.
+- Keep cart keys, order keys, session tokens, Stripe client secrets, and customer details out of URLs, logs, and analytics.
+
+## Guides
+
+- [Overview](https://raw.githubusercontent.com/zyno-io/zynosales-ecommerce-sdk/main/docs/guide/index.md): what the SDK does and doesn't do, and the storefront surface
+- [Install and configure](https://raw.githubusercontent.com/zyno-io/zynosales-ecommerce-sdk/main/docs/guide/installation.md): options, environments, and storage
+- [Load products](https://raw.githubusercontent.com/zyno-io/zynosales-ecommerce-sdk/main/docs/guide/products.md): catalog reads and caching
+- [Create and manage a cart](https://raw.githubusercontent.com/zyno-io/zynosales-ecommerce-sdk/main/docs/guide/cart.md): restore, add, change, and abandon
+- [Buyer, delivery, and discounts](https://raw.githubusercontent.com/zyno-io/zynosales-ecommerce-sdk/main/docs/guide/checkout.md): checkout steps before payment
+- [Stripe and order completion](https://raw.githubusercontent.com/zyno-io/zynosales-ecommerce-sdk/main/docs/guide/stripe.md): payment, free orders, and payment recovery
+- [Customer accounts](https://raw.githubusercontent.com/zyno-io/zynosales-ecommerce-sdk/main/docs/guide/customer-auth.md): sign-in, states, every customer method with its errors, profile fields, and orders
+- [Error codes](https://raw.githubusercontent.com/zyno-io/zynosales-ecommerce-sdk/main/docs/guide/error-codes.md): every error code, when it happens, and what to do
+- [State, recovery, and errors](https://raw.githubusercontent.com/zyno-io/zynosales-ecommerce-sdk/main/docs/guide/state-and-errors.md): snapshots, error kinds, storage, and server rendering
+- [Lifecycle hooks](https://raw.githubusercontent.com/zyno-io/zynosales-ecommerce-sdk/main/docs/guide/hooks.md): cart, payment, and order hooks
+- [Server handoff](https://raw.githubusercontent.com/zyno-io/zynosales-ecommerce-sdk/main/docs/guide/server-handoff.md): sharing a cart with a trusted server
+
+## Reference
+
+- [API reference](https://zyno-io.github.io/zynosales-ecommerce-sdk/api/): exact signatures and types

@@ -246,10 +246,11 @@ export class CustomerAuth {
             const record = this.requirePhase('anonymous');
             this.requireNotCartResume(record);
             requireOption(record.session.policy.options, 'createAccount');
+            // Checked first: verifying the code uses it up.
+            if (input.password !== undefined) requireOption(record.session.policy.options, 'createPassword');
             const proof = await this.client.verifyCustomerRegistration(record.sessionSecret, {
                 challengeId: input.challengeId, code: input.code
             });
-            if (input.password !== undefined) requireOption(record.session.policy.options, 'createPassword');
             const grant = await this.client.completeCustomerRegistration(record.sessionSecret, {
                 proof: proof.proof, name: input.name, ...(input.password !== undefined ? { password: input.password } : {})
             });

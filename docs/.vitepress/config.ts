@@ -66,6 +66,7 @@ export default defineConfig({
                         { text: 'CartSession', link: '/api/index/classes/CartSession' },
                         { text: 'CatalogApi', link: '/api/index/classes/CatalogApi' },
                         { text: 'CheckoutCoordinator', link: '/api/index/classes/CheckoutCoordinator' },
+                        { text: 'CustomerAuth', link: '/api/index/classes/CustomerAuth' },
                         { text: 'ZynoSalesClient', link: '/api/index/classes/ZynoSalesClient' },
                         { text: 'ZynoSalesError', link: '/api/index/classes/ZynoSalesError' }
                     ]
@@ -78,6 +79,7 @@ export default defineConfig({
                         { text: 'ZynoSalesHooks', link: '/api/index/type-aliases/ZynoSalesHooks' },
                         { text: 'CartSnapshot', link: '/api/index/type-aliases/CartSnapshot' },
                         { text: 'CheckoutSnapshot', link: '/api/index/type-aliases/CheckoutSnapshot' },
+                        { text: 'CustomerSnapshot', link: '/api/index/type-aliases/CustomerSnapshot' },
                         { text: 'StoreProduct', link: '/api/index/type-aliases/StoreProduct' },
                         { text: 'StorefrontConfig', link: '/api/index/type-aliases/StorefrontConfig' },
                         { text: 'PublicError', link: '/api/index/type-aliases/PublicError' },

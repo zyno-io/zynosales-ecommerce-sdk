@@ -561,6 +561,28 @@ describe('CustomerAuth', () => {
         expect(cartStorage.getItem(`${base}:tenant-1:cart`)).toContain('guest-order-key');
     });
 
+    it('rejects a disallowed registration password before using up the emailed code', async () => {
+        const passwordless = { ...options, createPassword: false };
+        const paths: string[] = [];
+        const fetch: typeof globalThis.fetch = vi.fn(async input => {
+            const path = new URL(new Request(input).url).pathname;
+            paths.push(path);
+            if (path.endsWith('/config')) return Response.json(configResponse());
+            const anonymous = session();
+            return Response.json({ session: { ...anonymous, policy: { ...anonymous.policy, options: passwordless } }, sessionSecret: 'anonymous-secret', rotated: false });
+        });
+        const { customer } = createZynoSales({
+            apiBase: 'https://sales.example', publishableKey: 'zs_pk_test', storage: new TestStorage(),
+            sessionStorage: new TestStorage(), customerStorage: new TestStorage(), customer: { options: passwordless }, fetch
+        });
+        await customer.initialize();
+        const requestCount = paths.length;
+        await expect(customer.completeRegistration({ challengeId: 'challenge-1', code: '12345678', name: 'Jamie', password: 'Secret123!' }))
+            .rejects.toMatchObject({ code: 'AUTH_OPTION_DISABLED' });
+        expect(paths).toHaveLength(requestCount);
+        expect(customer.getSnapshot().state).toBe('anonymous');
+    });
+
     it('discards account data that arrives after another tab signs out', async () => {
         const localStorage = new TestStorage();
         const storageListeners = new Set<(event: StorageEvent) => void>();
