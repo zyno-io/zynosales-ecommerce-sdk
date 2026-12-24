@@ -272,12 +272,29 @@ async function continueCheckout() {
         }
         if (error.code !== 'NO_ACTIVE_CART') throw error; // NO_ACTIVE_CART: nothing to recover.
     }
-    await storefront.cart.restore();
+
+    try {
+        await storefront.cart.restore();
+    } catch (error) {
+        const newSignIn = error instanceof ZynoSalesError && error.status === 401
+            && storefront.customer.getSnapshot().state === 'authenticated';
+        if (!newSignIn) throw error;
+        await storefront.customer.bindCart(); // Reconnects the cart to the new sign-in.
+    }
 }
 
-await startCustomerSession();
+await storefront.getConfig();
+try {
+    await startCustomerSession();
+} catch (error) {
+    showAccountsUnavailable(error); // Guest checkout still works.
+}
 await continueCheckout();
 ```
+
+A new sign-in, such as after a password change, can't open an account cart until
+`bindCart()` reconnects it. The cart's contents and any payment stay as they
+were.
 
 If sign-in has expired, `startCustomerSession()` calls `resumeCart()`. Show your
 sign-in form, then call `continueCheckout()` once the customer signs in. This

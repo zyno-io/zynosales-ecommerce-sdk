@@ -97,13 +97,15 @@ Once a cart is attached to an account, signing in again with `initialize()`
 isn't always enough to open it. If a cart or checkout call returns one of these
 session codes and `cart.getSnapshot().mode` is `'account'`:
 
-1. Call `customer.resumeCart()` and show sign-in for the original customer.
-2. If `resumeCart()` fails with status `404` or with a session code, the cart can
+1. If the customer is already signed in with a full session, call
+   `customer.bindCart()` to reconnect the cart. If that succeeds, stop here.
+2. Call `customer.resumeCart()` and show sign-in for the original customer.
+3. If `resumeCart()` fails with status `404` or with a session code, the cart can
    no longer be resumed. Start fresh as described next.
 
 A `409` from `bindCart()` without a code has two causes. If the cart's `mode` is
 `'account'`, it was attached with different sign-in settings, and retrying can't
-help: use the steps above. If it's `'guest'`, the cart changed: show the refreshed
+help: continue from step 2. If it's `'guest'`, the cart changed: show the refreshed
 cart and let the customer try again.
 
 Always offer a “Not you?” or “Start a new cart” option. It should call

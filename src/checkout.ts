@@ -221,7 +221,8 @@ export class CheckoutCoordinator {
             if (this.cartSession.getSnapshot().hasCart) {
                 await this.recoverPaymentInternal(false);
             }
-            if (this.order) return null;
+            // An open cart still needs payment, even if an earlier order was just recovered.
+            if (this.order && !this.cartSession.getSnapshot().hasCart) return null;
 
             let reference = this.cartSession.requireReference();
             let pending = this.readPending();
@@ -525,6 +526,8 @@ export class CheckoutCoordinator {
             try {
                 order = await this.getOrderForReference(completed);
             } catch (error) {
+                // Nothing is outstanding for a finished account order, so it doesn't need sign-in.
+                if (completed.mode === 'account' && isOrderHidden(error) && !this.readPendingForCart(completed.cartId)) return null;
                 if (!(error instanceof ZynoSalesError) || !error.isCapabilityLost) throw error;
                 // A guest order key is conclusive. An account order can belong to a different customer, so keep it.
                 if (completed.mode === 'account') return null;

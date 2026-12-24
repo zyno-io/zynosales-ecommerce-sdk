@@ -856,6 +856,42 @@ describe('CheckoutCoordinator', () => {
         expect((await cart.restore()).hasCart).toBe(false);
     });
 
+    it('charges the current cart after recovering an earlier order', async () => {
+        const account = { bound: true, policyId: 'policy-1', policyRevision: 3, orderHistoryScope: 'ecomm' } as const;
+        const first = cartResponse('cart-a');
+        first.cart.customer = account;
+        const second = cartResponse('cart-b');
+        second.cart.customer = account;
+        const storage = new TestStorage();
+        const setupCardPayment = vi.fn(async () => paymentSetup(second));
+        const client = {
+            getCustomerOrder: vi.fn(async (id: string) => {
+                if (id === 'cart-a') return paidOrder(id);
+                throw new ZynoSalesError('Not ready', { status: 404 });
+            }),
+            setupCardPayment
+        } as unknown as ZynoSalesClient;
+        const { cart, checkout } = checkoutFixture(client, storage);
+        cart.accept(first);
+        storage.setItem('payment', JSON.stringify({ cartId: 'cart-a', idempotencyKey: 'idem-a', paymentAttemptId: 'attempt-a' }));
+        checkout.detachAccountCartForLogout();
+        cart.accept(second);
+        expect(await checkout.recoverPayment()).toMatchObject({ id: 'cart-a' });
+        expect(await checkout.beginCardPayment()).toMatchObject({ cartId: 'cart-b' });
+        expect(setupCardPayment).toHaveBeenCalledOnce();
+    });
+
+    it('does not ask for sign-in to revisit a finished account order', async () => {
+        const response = cartResponse('cart-1');
+        response.cart.customer = { bound: true, policyId: 'policy-1', policyRevision: 3, orderHistoryScope: 'ecomm' };
+        const getCustomerOrder = vi.fn(async () => paidOrder());
+        const { cart, checkout } = checkoutFixture({ getCustomerOrder } as unknown as ZynoSalesClient);
+        cart.accept(response);
+        await checkout.recoverPayment();
+        getCustomerOrder.mockRejectedValue(new ZynoSalesError('Sign in', { code: 'CUSTOMER_SESSION_REQUIRED' }));
+        expect(await checkout.recoverPayment()).toBeNull();
+    });
+
     it('forgets a guest cart that ended without an order', async () => {
         const storage = new TestStorage();
         storage.setItem('payment', JSON.stringify({ cartId: 'cart-1', idempotencyKey: 'idem-1' }));
