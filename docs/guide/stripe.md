@@ -152,7 +152,7 @@ try {
     if (order) showReceipt(order);
 } catch (error) {
     const noRecoverableCheckout = error instanceof ZynoSalesError
-        && error.message === 'There is no active cart.';
+        && error.code === 'NO_ACTIVE_CART';
 
     if (!noRecoverableCheckout) throw error;
 }

@@ -56,7 +56,6 @@ export class ZynoSalesClient {
     private readonly client;
     private readonly publishableKey: string;
     private customerSessionSecret: string | null = null;
-    private customerSessionInvalidListener?: (error: ZynoSalesError) => void;
 
     public constructor(options: { apiBase: string; publishableKey: string; fetch?: typeof fetch }) {
         if (!options.publishableKey) throw new Error('A ZynoSales publishableKey is required.');
@@ -68,25 +67,12 @@ export class ZynoSalesClient {
             ...(options.fetch ? { fetch: options.fetch } : {})
         });
 
-        this.client.interceptors.error.use((error, response) => {
-            const normalized = toZynoSalesError(error, response?.status);
-            if (normalized.code === 'REAUTHENTICATION_REQUIRED'
-                || normalized.code === 'AUTH_POLICY_MISMATCH'
-                || normalized.code === 'STOREFRONT_CONFIG_CHANGED') {
-                this.customerSessionInvalidListener?.(normalized);
-            }
-            return normalized;
-        });
+        this.client.interceptors.error.use((error, response) => toZynoSalesError(error, response?.status));
     }
 
     /** @internal Installs the opaque customer capability for protected Sales operations. */
     public setCustomerSessionSecret(secret: string | null): void {
         this.customerSessionSecret = secret;
-    }
-
-    /** @internal Clears SDK customer state when a protected request rejects its session. */
-    public setCustomerSessionInvalidListener(listener: ((error: ZynoSalesError) => void) | undefined): void {
-        this.customerSessionInvalidListener = listener;
     }
 
     public getConfig(): Promise<ISalesEcommStorefrontConfigResponse> {
@@ -467,14 +453,14 @@ export class ZynoSalesClient {
     }
 
     public getCustomerOrders(secret: string | undefined = this.customerSessionSecret ?? undefined, query?: { cursor?: string; limit?: number }): Promise<ISalesEcommCustomerOrderListResponse> {
-        if (!secret) throw new ZynoSalesError('A customer session is required to read account orders.');
+        if (!secret) throw new ZynoSalesError('A customer session is required to read account orders.', { code: 'CUSTOMER_SESSION_REQUIRED' });
         return unwrap(SalesSalesEcommCustomerAuthEmbeddedApi.getSalesEcommCustomerAuthEmbeddedCustomerOrders({
             client: this.client, headers: this.customerHeaders(secret), query, throwOnError: true
         }));
     }
 
     public getCustomerOrder(orderId: string, secret: string | undefined = this.customerSessionSecret ?? undefined): Promise<ISalesEcommCustomerOrderResponse> {
-        if (!secret) throw new ZynoSalesError('A customer session is required to read an account order.');
+        if (!secret) throw new ZynoSalesError('A customer session is required to read an account order.', { code: 'CUSTOMER_SESSION_REQUIRED' });
         return unwrap(SalesSalesEcommCustomerAuthEmbeddedApi.getSalesEcommCustomerAuthEmbeddedCustomerOrder({
             client: this.client, path: { orderId }, headers: this.customerHeaders(secret), throwOnError: true
         }));

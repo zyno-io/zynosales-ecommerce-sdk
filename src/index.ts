@@ -11,7 +11,7 @@ export { CheckoutCoordinator } from './checkout';
 export { CustomerAuth, type CustomerInitializationOptions } from './customer';
 export { ZynoSalesClient } from './client';
 export { SALES_API_BASES, resolveApiBase, type ZynoSalesEnvironment } from './configuration';
-export { ZynoSalesError, type PublicError } from './errors';
+export { ZynoSalesError, type PublicError, type ZynoSalesErrorCode } from './errors';
 export {
     createZynoSales,
     createZynoSalesClient,

@@ -59,7 +59,7 @@ switch (snapshot.lastError?.kind) {
 | --- | --- | --- |
 | `network` | Transport failure; no HTTP status | Kept so the buyer can retry |
 | `capability-lost` | Cart/order no longer valid (HTTP 404) | Cleared automatically |
-| `api` | Validated business or request error | Depends on the operation |
+| `api` | Validated business or request error, or an SDK call made in the wrong state | Depends on the operation |
 
 Operations also reject with `ZynoSalesError` for imperative error handling:
 
@@ -77,7 +77,9 @@ try {
 }
 ```
 
-`ZynoSalesError` exposes `status`, `isNetworkError`, and `isCapabilityLost`.
+`ZynoSalesError` exposes `code`, `status`, `isNetworkError`, and
+`isCapabilityLost`. Use `code` to choose what the customer sees next, and look
+up each one in [error codes](./error-codes).
 Failed operations also update `lastError` on the relevant snapshot, so
 subscription-driven UIs and `try/catch` paths stay aligned.
 
@@ -142,6 +144,7 @@ only for a short same-origin merchant-server request.
 
 ## Next steps
 
+- [Error codes](./error-codes)
 - [Server handoff](./server-handoff)
 - [Lifecycle hooks](./hooks)
 

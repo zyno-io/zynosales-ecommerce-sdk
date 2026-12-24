@@ -76,20 +76,6 @@ export class CustomerAuth {
         this.keyIdentity = storageNamespace(options.apiBase, `key:${options.publishableKey}`);
         this.configuredOptions = options.configuredOptions;
         this.config = options.config;
-        this.client.setCustomerSessionInvalidListener(error => {
-            this.sessionGeneration++;
-            const record = this.record;
-            if (record) this.clearPersistedRecords(record);
-            else this.clearActiveRecord();
-            this.state = 'expired';
-            this.lastError = toPublicError(error);
-            try {
-                this.checkout.detachAccountCartForLogout({ preserveOtherStoredCart: true });
-            } catch {
-                // In-memory session invalidation must not depend on shared storage cleanup.
-            }
-            this.emit();
-        });
         this.listenForStorageChanges();
     }
 
@@ -125,17 +111,17 @@ export class CustomerAuth {
     /** Starts a customer session using the flows this storefront enables. The browser saves it locally by default. */
     public initialize(options: CustomerInitializationOptions | undefined = this.configuredOptions): Promise<CustomerSnapshot> {
         return this.run(async () => {
-            if (!options) throw new ZynoSalesError('Choose customer flows when creating the storefront or calling initialize.');
+            if (!options) throw new ZynoSalesError('Choose customer flows when creating the storefront or calling initialize.', { code: 'INVALID_CUSTOMER_OPTIONS' });
             const config = await this.config();
             const existing = this.readPersistedRecord();
             if (existing && !isLocallyExpired(existing.session)) {
-                throw new ZynoSalesError('Restore or log out of the existing customer session before initializing another one.');
+                throw new ZynoSalesError('Restore or log out of the existing customer session before initializing another one.', { code: 'CUSTOMER_SESSION_EXISTS' });
             }
             if (existing) this.clearPersistedRecords(existing);
             else this.clearActiveRecord();
             const customerAuth = config.customerAuth;
             if (!customerAuth.enabled || !customerAuth.policyId || customerAuth.policyRevision === null || !customerAuth.options) {
-                throw new ZynoSalesError('Customer accounts are unavailable for this storefront.');
+                throw new ZynoSalesError('Customer accounts are unavailable for this storefront.', { status: 403, code: 'AUTH_OPTION_DISABLED' });
             }
             validateSelectedOptions(options, customerAuth.options);
             const grant = await this.client.initializeCustomerSession({
@@ -237,7 +223,7 @@ export class CustomerAuth {
             const record = this.requirePhase('anonymous');
             requireOption(record.session.policy.options, 'otpLogin');
             const result = await this.client.verifyCustomerOtp(record.sessionSecret, input);
-            if (result.purpose !== 'login') throw new ZynoSalesError('The Sales response did not establish a login session.');
+            if (result.purpose !== 'login') throw new ZynoSalesError('The Sales response did not establish a login session.', { code: 'INVALID_SALES_RESPONSE' });
             this.acceptGrant(result.session, record.restricted);
             return this.getSnapshot();
         });
@@ -479,7 +465,7 @@ export class CustomerAuth {
             this.emit();
             try {
                 const reference = this.cart.requireReference();
-                if (reference.mode !== 'account') throw new ZynoSalesError('The active cart is not account-bound.');
+                if (reference.mode !== 'account') throw new ZynoSalesError('The active cart is not account-bound.', { code: 'INVALID_CUSTOMER_SESSION_STATE' });
                 this.clearActiveRecord();
                 const grant = await this.client.resumeCustomerCartSession(reference.cartId, reference.cartKey);
                 this.acceptGrant(grant, true);
@@ -498,7 +484,7 @@ export class CustomerAuth {
     public getOrders(query?: { cursor?: string; limit?: number }): Promise<ISalesEcommCustomerOrderListResponse> {
         return this.run(async () => {
             const record = this.requireAuthenticatedRecord();
-            if (record.session.targetCartId) throw new ZynoSalesError('Cart recovery sessions cannot read general order history.');
+            if (record.session.targetCartId) throw new ZynoSalesError('Cart recovery sessions cannot read general order history.', { code: 'INVALID_CUSTOMER_SESSION_STATE' });
             return this.client.getCustomerOrders(record.sessionSecret, query);
         });
     }
@@ -590,7 +576,7 @@ export class CustomerAuth {
 
     private requireRecord(): PersistedCustomerSession {
         const record = this.record;
-        if (!record || !this.session || !this.matchesCurrentContext(record)) throw new ZynoSalesError('Initialize or restore a customer session first.');
+        if (!record || !this.session || !this.matchesCurrentContext(record)) throw new ZynoSalesError('Initialize or restore a customer session first.', { code: 'CUSTOMER_SESSION_REQUIRED' });
         if (isLocallyExpired(record.session)) {
             this.clearPersistedRecords(record);
             this.state = 'expired';
@@ -609,12 +595,12 @@ export class CustomerAuth {
 
     private requirePhase(phase: ISalesEcommCustomerSession['phase']): PersistedCustomerSession {
         const record = this.requireRecord();
-        if (record.session.phase !== phase) throw new ZynoSalesError(`This customer action requires a ${phase} session.`);
+        if (record.session.phase !== phase) throw new ZynoSalesError(`This customer action requires a ${phase} session.`, { code: 'INVALID_CUSTOMER_SESSION_STATE' });
         return record;
     }
 
     private requireNotCartResume(record: PersistedCustomerSession): void {
-        if (record.session.targetCartId) throw new ZynoSalesError('Account changes are unavailable while recovering a cart.');
+        if (record.session.targetCartId) throw new ZynoSalesError('Account changes are unavailable while recovering a cart.', { code: 'INVALID_CUSTOMER_SESSION_STATE' });
     }
 
     private acceptGrant(grant: ISalesEcommCustomerSessionGrantResponse, restricted: boolean): void {
@@ -730,19 +716,19 @@ export class CustomerAuth {
 function validateSelectedOptions(selected: CustomerInitializationOptions, allowed: CustomerInitializationOptions): void {
     const keys = Object.keys(allowed) as Array<keyof CustomerInitializationOptions>;
     if (keys.length !== 7 || keys.some(key => typeof selected[key] !== 'boolean')) {
-        throw new ZynoSalesError('Every customer flow option must be explicitly selected.');
+        throw new ZynoSalesError('Every customer flow option must be explicitly selected.', { code: 'INVALID_CUSTOMER_OPTIONS' });
     }
     if (keys.some(key => selected[key] && !allowed[key])) {
         throw new ZynoSalesError('The selected customer flows exceed this storefront policy.', { status: 403, code: 'AUTH_OPTION_DISABLED' });
     }
     if (selected.passwordRecovery && !selected.setPasswordWithoutCurrent) {
-        throw new ZynoSalesError('Password recovery requires password replacement without the current password.');
+        throw new ZynoSalesError('Password recovery requires password replacement without the current password.', { code: 'INVALID_CUSTOMER_OPTIONS' });
     }
     if (selected.createPassword && !selected.createAccount) {
-        throw new ZynoSalesError('Password creation requires account registration.');
+        throw new ZynoSalesError('Password creation requires account registration.', { code: 'INVALID_CUSTOMER_OPTIONS' });
     }
     if (!selected.passwordLogin && !selected.otpLogin) {
-        throw new ZynoSalesError('At least one customer login method must be enabled.');
+        throw new ZynoSalesError('At least one customer login method must be enabled.', { code: 'INVALID_CUSTOMER_OPTIONS' });
     }
 }
 
@@ -836,6 +822,10 @@ function invalidatedInAnotherTab(): ZynoSalesError {
     });
 }
 
+/**
+ * Whether a customer call proved the session unusable. Cart and checkout calls return the same codes when a valid
+ * session cannot use one cart, so those rejections must not end the session.
+ */
 function isTerminalSessionError(error: unknown): boolean {
     if (!(error instanceof ZynoSalesError)) return false;
     return error.code === 'REAUTHENTICATION_REQUIRED'
