@@ -1179,6 +1179,56 @@ export const ISalesEcommCustomerInvitationCompleteInputSchema = {
     }
 } as const;
 
+export const ISalesEcommCustomerProfileResponseSchema = {
+    type: 'object',
+    properties: {
+        displayName: {
+            type: [
+                'string',
+                'null'
+            ]
+        },
+        firstName: {
+            type: [
+                'string',
+                'null'
+            ]
+        },
+        lastName: {
+            type: [
+                'string',
+                'null'
+            ]
+        },
+        email: {
+            type: 'string',
+            description: 'The verified email the customer signs in with.'
+        },
+        emails: {
+            type: 'array',
+            items: {
+                $ref: '#/components/schemas/ISalesEcommCustomerProfileEmail'
+            },
+            description: 'The customer\'s confirmed emails.'
+        },
+        addresses: {
+            type: 'array',
+            items: {
+                $ref: '#/components/schemas/ISalesEcommCustomerProfileAddress'
+            },
+            description: 'The customer\'s confirmed postal addresses.'
+        }
+    },
+    required: [
+        'displayName',
+        'firstName',
+        'lastName',
+        'email',
+        'emails',
+        'addresses'
+    ]
+} as const;
+
 export const ISalesEcommCustomerOrderListResponseSchema = {
     type: 'object',
     properties: {
@@ -2158,6 +2208,124 @@ export const ISalesEcommCustomerPrincipalSchema = {
     required: [
         'method',
         'authenticatedAt'
+    ]
+} as const;
+
+export const ISalesEcommCustomerProfileEmailSchema = {
+    type: 'object',
+    properties: {
+        id: {
+            type: 'string'
+        },
+        email: {
+            type: 'string'
+        },
+        type: {
+            enum: [
+                'home',
+                'work',
+                null
+            ],
+            type: [
+                'string',
+                'null'
+            ]
+        },
+        primary: {
+            type: 'boolean',
+            description: 'True for the customer\'s primary email.'
+        },
+        login: {
+            type: 'boolean',
+            description: 'True for the email the customer signs in with.'
+        }
+    },
+    required: [
+        'id',
+        'email',
+        'type',
+        'primary',
+        'login'
+    ]
+} as const;
+
+export const ISalesEcommCustomerProfileAddressSchema = {
+    type: 'object',
+    properties: {
+        id: {
+            type: 'string'
+        },
+        type: {
+            enum: [
+                'home',
+                'work',
+                null
+            ],
+            type: [
+                'string',
+                'null'
+            ]
+        },
+        typeCustom: {
+            type: [
+                'string',
+                'null'
+            ],
+            description: 'Custom label for the address, when it has one.'
+        },
+        street1: {
+            type: [
+                'string',
+                'null'
+            ]
+        },
+        street2: {
+            type: [
+                'string',
+                'null'
+            ]
+        },
+        city: {
+            type: [
+                'string',
+                'null'
+            ]
+        },
+        state: {
+            type: [
+                'string',
+                'null'
+            ]
+        },
+        zip: {
+            type: [
+                'string',
+                'null'
+            ]
+        },
+        country: {
+            type: [
+                'string',
+                'null'
+            ],
+            description: 'Two-letter country code.'
+        },
+        primary: {
+            type: 'boolean',
+            description: 'True for the customer\'s primary address.'
+        }
+    },
+    required: [
+        'id',
+        'type',
+        'typeCustom',
+        'street1',
+        'street2',
+        'city',
+        'state',
+        'zip',
+        'country',
+        'primary'
     ]
 } as const;
 

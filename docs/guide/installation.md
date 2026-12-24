@@ -115,12 +115,12 @@ Recommended startup order:
 ```ts
 const storefront = createZynoSales({ publishableKey: 'zs_pk_...' });
 const config = await storefront.getConfig();
+// On Stripe return routes, recover the payment here, before restoring the cart.
 const cart = await storefront.cart.restore();
-
-// On Stripe return routes, also call storefront.checkout.recoverPayment().
 ```
 
-For customer accounts, [restore sign-in before the cart](./customer-auth#welcome-returning-customers). Customer sign-in is remembered in `localStorage` by default, including after a tab closes.
+See [payment recovery](./stripe#handle-a-redirected-or-interrupted-payment) for
+that step. For customer accounts, [restore sign-in before the cart](./customer-auth#welcome-returning-customers). Customer sign-in is remembered in `localStorage` by default, including after a tab closes.
 
 ## Inject storage and fetch for tests
 

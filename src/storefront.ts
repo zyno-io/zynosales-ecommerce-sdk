@@ -101,6 +101,7 @@ export function createZynoSales(options: ZynoSalesOptions): ZynoSalesStorefront 
     let config: StorefrontConfig | null = null;
 
     cart.setMutationListener(() => checkout.invalidatePayment());
+    cart.setLostListener(reference => checkout.retainLostCart(reference));
     if (options.hooks?.onCartChanged) cart.subscribe(options.hooks.onCartChanged);
 
     async function readConfig(refresh: boolean): Promise<StorefrontConfig> {

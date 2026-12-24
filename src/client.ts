@@ -44,6 +44,7 @@ import type {
     ISalesEcommCustomerInvitationCompleteInput,
     ISalesEcommCustomerOrderListResponse,
     ISalesEcommCustomerOrderResponse,
+    ISalesEcommCustomerProfileResponse,
     ISalesFulfillmentAddressVerificationResponse,
     IValidateDiscountCodeRequest,
     IValidateDiscountCodeResponse
@@ -449,6 +450,13 @@ export class ZynoSalesClient {
             headers: { ...this.cartHeaders(cartKey), 'x-zs-customer-session': secret },
             ...(expectedPricingRevision === undefined ? {} : { body: { expectedPricingRevision } }),
             throwOnError: true
+        }));
+    }
+
+    public getCustomerProfile(secret: string | undefined = this.customerSessionSecret ?? undefined): Promise<ISalesEcommCustomerProfileResponse> {
+        if (!secret) throw new ZynoSalesError('A customer session is required to read the customer profile.', { code: 'CUSTOMER_SESSION_REQUIRED' });
+        return unwrap(SalesSalesEcommCustomerAuthEmbeddedApi.getSalesEcommCustomerAuthEmbeddedCustomerProfile({
+            client: this.client, headers: this.customerHeaders(secret), throwOnError: true
         }));
     }
 

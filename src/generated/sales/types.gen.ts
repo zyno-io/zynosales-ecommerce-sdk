@@ -298,6 +298,24 @@ export type ISalesEcommCustomerInvitationCompleteInput = {
     password?: string;
 };
 
+export type ISalesEcommCustomerProfileResponse = {
+    displayName: string | null;
+    firstName: string | null;
+    lastName: string | null;
+    /**
+     * The verified email the customer signs in with.
+     */
+    email: string;
+    /**
+     * The customer's confirmed emails.
+     */
+    emails: Array<ISalesEcommCustomerProfileEmail>;
+    /**
+     * The customer's confirmed postal addresses.
+     */
+    addresses: Array<ISalesEcommCustomerProfileAddress>;
+};
+
 export type ISalesEcommCustomerOrderListResponse = {
     items: Array<ISalesEcommCustomerOrderResponse>;
     nextCursor: string | null;
@@ -524,6 +542,42 @@ export type ISalesEcommCustomerSession = {
 export type ISalesEcommCustomerPrincipal = {
     method: 'password' | 'otp';
     authenticatedAt: string;
+};
+
+export type ISalesEcommCustomerProfileEmail = {
+    id: string;
+    email: string;
+    type: 'home' | 'work' | null;
+    /**
+     * True for the customer's primary email.
+     */
+    primary: boolean;
+    /**
+     * True for the email the customer signs in with.
+     */
+    login: boolean;
+};
+
+export type ISalesEcommCustomerProfileAddress = {
+    id: string;
+    type: 'home' | 'work' | null;
+    /**
+     * Custom label for the address, when it has one.
+     */
+    typeCustom: string | null;
+    street1: string | null;
+    street2: string | null;
+    city: string | null;
+    state: string | null;
+    zip: string | null;
+    /**
+     * Two-letter country code.
+     */
+    country: string | null;
+    /**
+     * True for the customer's primary address.
+     */
+    primary: boolean;
 };
 
 export type ISalesEcommCustomerOrderItem = {
@@ -1635,6 +1689,26 @@ export type PutSalesEcommCustomerAuthEmbeddedBindCartResponses = {
 };
 
 export type PutSalesEcommCustomerAuthEmbeddedBindCartResponse = PutSalesEcommCustomerAuthEmbeddedBindCartResponses[keyof PutSalesEcommCustomerAuthEmbeddedBindCartResponses];
+
+export type GetSalesEcommCustomerAuthEmbeddedCustomerProfileData = {
+    body?: never;
+    headers: {
+        'x-zs-publishable-key': string;
+        'x-zs-customer-session': string;
+    };
+    path?: never;
+    query?: never;
+    url: '/embedded/sales/ecomm/customer/profile';
+};
+
+export type GetSalesEcommCustomerAuthEmbeddedCustomerProfileResponses = {
+    /**
+     * OK
+     */
+    200: ISalesEcommCustomerProfileResponse;
+};
+
+export type GetSalesEcommCustomerAuthEmbeddedCustomerProfileResponse = GetSalesEcommCustomerAuthEmbeddedCustomerProfileResponses[keyof GetSalesEcommCustomerAuthEmbeddedCustomerProfileResponses];
 
 export type GetSalesEcommCustomerAuthEmbeddedCustomerOrdersData = {
     body?: never;

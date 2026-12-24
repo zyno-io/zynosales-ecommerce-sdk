@@ -40,23 +40,47 @@ it. On each page, call `restore()` before showing account details. It checks the
 saved session with Zyno and returns the customer's current sign-in state.
 
 ```ts
-const customer = await storefront.customer.restore();
+import { ZynoSalesError } from '@zyno-io/zynosales-ecommerce-sdk';
 
-if (customer.state === 'uninitialized' || customer.state === 'expired') {
-    const savedCart = storefront.cart.getSnapshot();
-    if (savedCart.mode === 'account') {
-        await storefront.customer.resumeCart();
-    } else {
-        await storefront.customer.initialize();
+async function startCustomerSession() {
+    const { customer, cart } = storefront;
+
+    try {
+        await customer.restore();
+    } catch (error) {
+        // A rejected session is already cleared. Anything else, such as being offline, can be retried.
+        if (customer.getSnapshot().state !== 'expired') throw error;
     }
-    // Show your sign-in form when the customer is ready.
+
+    const { state } = customer.getSnapshot();
+    if (state !== 'uninitialized' && state !== 'expired') return;
+
+    if (cart.getSnapshot().mode === 'account') {
+        try {
+            await customer.resumeCart();
+            return;
+        } catch (error) {
+            const cannotResume = error instanceof ZynoSalesError
+                && [401, 403, 404, 409].includes(error.status ?? 0);
+            if (!cannotResume) throw error;
+            await customer.logout(); // Removes the account cart from this browser.
+        }
+    }
+    await customer.initialize();
 }
+
+await startCustomerSession();
+// Use the snapshot's state to show sign-in or account features.
 ```
+
+An account cart can be resumed for 24 hours after it's first attached. After
+that, the customer needs a new cart, which is why the example starts fresh when
+`resumeCart()` is rejected.
 
 A customer can return in another tab or reopen the browser while their session
 is still valid. Sessions currently expire after 30 minutes without activity or
-12 hours after sign-in, whichever comes first. Saving a session doesn't extend
-those limits. Zyno also checks whether the session has been signed out or
+12 hours after sign-in, whichever comes first. Account calls count as activity;
+saving a session doesn't. Zyno also checks whether the session has been signed out or
 revoked. You don't need an extra cookie to track validity.
 
 For a storefront that should remember sign-in only in the current tab, pass
@@ -109,7 +133,7 @@ Start by verifying the customer's email:
 const registration = await storefront.customer.requestRegistration(email);
 ```
 
-When they enter the code, submit it with their name and optional password:
+When they enter the code, submit it with their name and password:
 
 ```ts
 await storefront.customer.completeRegistration({
@@ -119,6 +143,15 @@ await storefront.customer.completeRegistration({
     password // Leave this out for an account that uses email codes only.
 });
 ```
+
+The password is optional only when `otpLogin` is on, and you can send one only
+when both `createPassword` and `passwordLogin` are on. Otherwise the call raises
+`AUTH_OPTION_DISABLED`.
+
+If the password is rejected, let the customer choose another and call
+`completeRegistration()` again with the same `challengeId` and `code`. The SDK
+remembers the verified code for this page, and it stays valid for five minutes.
+If you then get `INVALID_OR_EXPIRED_CODE`, request a new code.
 
 The customer is signed in after registration succeeds. If Zyno can safely match
 an existing contact, the account can include that contact's earlier orders.
@@ -137,13 +170,39 @@ Show the same confirmation whether or not an account exists: “If we can reset
 this account, we'll email you a link.” Requesting a link doesn't change the
 password or sign the customer out.
 
-On your recovery page, read the token from the URL fragment and remove the
-fragment before loading analytics or other third-party scripts. When the
-customer chooses to continue, exchange the token:
+Every account email link opens the return URL from your storefront's Zyno
+settings with a fragment like `#token=…&purpose=password-reset`. Read both values
+and remove the fragment before loading analytics or other third-party scripts:
 
 ```ts
-await storefront.customer.exchangePasswordReset(token);
+const link = new URLSearchParams(location.hash.slice(1));
+const token = link.get('token');
+const purpose = link.get('purpose');
+history.replaceState(null, '', location.pathname + location.search);
 ```
+
+Use `purpose` to choose the step. Sending a token to the wrong method fails with
+`INVALID_OR_EXPIRED_CODE`.
+
+| `purpose` | Email link | Start | Finish |
+| --- | --- | --- | --- |
+| `password-reset` | Password reset | `exchangePasswordReset(token)` | `completePasswordReset(newPassword)` |
+| `enroll-contact` | Account invitation | `exchangeEnrollment(token)` | `completeInvitation({ password })` |
+| `verify-login-email` | Confirm a new login email | `exchangeLoginEmail(token)` | `completeLoginEmail()` |
+
+Exchange the token only when the customer chooses to continue, because some email
+scanners open links. For a password reset:
+
+```ts
+if (token && purpose === 'password-reset') {
+    await storefront.customer.exchangePasswordReset(token);
+}
+```
+
+If the link is rejected, the current session stays as it was. To offer a new
+link, make sure a session is ready: if the state is `uninitialized` or
+`expired`, call `customer.initialize()` before `requestPasswordReset(email)`.
+Invitations and login-email links can only be sent again by the merchant.
 
 Then submit their new password:
 
@@ -151,19 +210,14 @@ Then submit their new password:
 await storefront.customer.completePasswordReset(newPassword);
 ```
 
-After the password changes, show the normal sign-in form again. Reset links
+After the password changes, call `customer.initialize()` and show the normal
+sign-in form again. Reset links
 expire after 30 minutes and can be used once; after opening the recovery step,
 the customer has five minutes to finish.
 
-Staff invitations and login-email confirmation links follow a similar pattern:
-
-| Email link | Start after the customer chooses to continue | Finish |
-| --- | --- | --- |
-| Account invitation | `exchangeEnrollment(token)` | `completeInvitation({ password })`; the password is optional |
-| Confirm a new login email | `exchangeLoginEmail(token)` | `completeLoginEmail()` |
-
-These methods are on `storefront.customer`. Completing either flow returns the
-customer to sign-in; it doesn't sign them in automatically.
+Invitations and login-email links work the same way. An invitation's password
+follows the same rules as [registration](#create-an-account). Completing either
+one doesn't sign the customer in. Call `customer.initialize()`, then show sign-in.
 
 ## Change a password while signed in
 
@@ -185,8 +239,8 @@ await storefront.customer.replacePassword({ newPassword });
 ```
 
 This second option must be enabled for the session. A recent email-code sign-in
-also allows it for five minutes. After any password change, ask the customer to
-sign in again.
+also allows it for five minutes. Any password change signs the customer out, so
+call `customer.initialize()` and ask them to sign in again.
 
 ## Check out with an account
 
@@ -202,18 +256,55 @@ cart keeps its contents, and signing in again to the same account doesn't
 restart a payment already in progress. Once attached, that cart belongs to the
 account; switching accounts requires a new cart.
 
-If checkout was interrupted, restore customer sign-in first, then restore the
-cart and check the payment result:
+If checkout was interrupted, restore customer sign-in first, then check the
+payment result, then restore the cart:
 
 ```ts
-await storefront.customer.restore();
-await storefront.cart.restore();
-const order = await storefront.checkout.recoverPayment();
+async function continueCheckout() {
+    try {
+        const order = await storefront.checkout.recoverPayment();
+        if (order) showReceipt(order);
+    } catch (error) {
+        if (!(error instanceof ZynoSalesError)) throw error;
+        if (error.code === 'CUSTOMER_SESSION_REQUIRED') {
+            showSignIn(); // Call continueCheckout() again after sign-in.
+            return;
+        }
+        if (error.code !== 'NO_ACTIVE_CART') throw error; // NO_ACTIVE_CART: nothing to recover.
+    }
+
+    try {
+        await storefront.cart.restore();
+    } catch (error) {
+        const newSignIn = error instanceof ZynoSalesError && error.status === 401
+            && storefront.customer.getSnapshot().state === 'authenticated';
+        if (!newSignIn) throw error;
+        await storefront.customer.bindCart(); // Reconnects the cart to the new sign-in.
+    }
+}
+
+await storefront.getConfig();
+try {
+    await startCustomerSession();
+} catch (error) {
+    showAccountsUnavailable(error); // Guest checkout still works.
+}
+await continueCheckout();
 ```
 
-If sign-in has expired, use `resumeCart()` and show your sign-in form before
-continuing. This lets the original customer finish that checkout. To open their
-full order history, start a regular sign-in session instead.
+A new sign-in, such as after a password change, can't open an account cart until
+`bindCart()` reconnects it. The cart's contents and any payment stay as they
+were.
+
+If sign-in has expired, `startCustomerSession()` calls `resumeCart()`. Show your
+sign-in form, then call `continueCheckout()` once the customer signs in. This
+lets the original customer finish that checkout.
+
+A resumed session covers only that cart, and its state stays `cart-resume` even
+after the order completes. To open the full account or order history, finish the
+order, then call `customer.logout()` and `customer.initialize()` and show
+sign-in. `logout()` also removes the account cart from this browser, so warn the
+customer if checkout isn't finished.
 
 Use the same cart-resume flow if a different session for the same account cannot
 read a cart with a payment in progress. Recover or cancel the original payment
@@ -260,25 +351,155 @@ await storefront.customer.logout();
 
 Sign-out clears saved sign-in and asks Zyno to revoke the session. Other open
 tabs stop using that saved sign-in too. A cart attached to the account is removed
-from the active checkout, so the next customer starts with a new cart. The SDK
+from the active checkout, so the next customer starts with a new cart. A
+completed account order is removed from the checkout snapshot too. The SDK
 keeps a small payment-status reference for an interrupted account payment; it
 can be checked explicitly after the original customer signs in again.
+
+To show sign-in again on the same page, call `customer.initialize()` first. If
+the revoke request fails, `logout()` rejects, but this browser is already signed
+out.
 
 ## Connect your UI
 
 `customer.getSnapshot()` and `customer.subscribe(...)` give you the current
 state, available actions, expiry, and any error to display. Passwords, email
-codes, and session tokens are never included in those snapshots.
+codes, session tokens, names, and addresses are never included in those
+snapshots.
 
-### Showing the customer's name and email
+### Customer states
 
-The SDK manages the customer session, but Zyno doesn't currently return the
-customer's name or email with it. They aren't in the snapshot, including after
-`restore()`. If your account menu needs them, keep the values the customer
-entered in your own page state, and clear them when the customer signs out or
-the session expires. Treat them as display text only, never as
-proof of who is signed in. After a reload, fall back to a neutral label such as
-“My account.”
+| `state` | Meaning | What to do next |
+| --- | --- | --- |
+| `uninitialized` | No saved session was found, or `restore()` hasn't run | Call `restore()`, then `initialize()` if it's still `uninitialized` |
+| `anonymous` | A session is ready, but nobody is signed in | Show sign-in or registration |
+| `authenticated` | The customer is signed in | Show account features |
+| `cart-resume` | The session covers one account cart. It may still need sign-in | If `availableActions` includes `bindCart`, continue checkout. Otherwise show sign-in |
+| `restricted` | A password reset, invitation, or login-email link is in progress | Show that step's form |
+| `expired` | The session ended through sign-out, expiry, a password change, or another tab | Call `initialize()`, or `resumeCart()` for an account cart |
+
+`availableActions` lists what the current session allows. Use it to decide which
+buttons to show. Two values aren't
+method names: `changePasswordWithCurrent` and `setPasswordWithoutCurrent` both
+mean `replacePassword()`, with and without `currentPassword`.
+
+### Method reference
+
+Every method rejects with a `ZynoSalesError` on failure and updates `lastError`.
+This table lists the codes specific to each one. Any call that reaches Zyno can
+also fail with `AUTH_RATE_LIMITED`, `CUSTOMER_AUTH_UNAVAILABLE`,
+`AUTH_OPTION_DISABLED` when that feature is off, a
+[session code](./error-codes#session-and-storefront-settings), or a network
+error.
+
+| Method | Needs state | Returns | Codes to handle |
+| --- | --- | --- | --- |
+| `restore()` | Any | Snapshot | `REAUTHENTICATION_REQUIRED`, `AUTH_POLICY_MISMATCH` |
+| `initialize()` | No valid saved session | Snapshot | `INVALID_CUSTOMER_OPTIONS`, `CUSTOMER_SESSION_EXISTS`, `AUTH_OPTION_DISABLED` |
+| `passwordLogin({ email, password })` | `anonymous`, `cart-resume` | Snapshot | `INVALID_CREDENTIALS`, or `INVALID_OR_EXPIRED_CODE` for a malformed email |
+| `requestOtp(email)` | `anonymous`, `cart-resume` | `{ challengeId, … }` | `INVALID_OR_EXPIRED_CODE` for a malformed email |
+| `verifyOtp({ challengeId, code })` | `anonymous`, `cart-resume` | Snapshot | `INVALID_OR_EXPIRED_CODE` |
+| `requestRegistration(email)` | `anonymous` | `{ challengeId, … }` | `INVALID_OR_EXPIRED_CODE` for a malformed email |
+| `completeRegistration({ challengeId, code, name, password? })` | `anonymous` | Snapshot | `NAME_REQUIRED`, `INVALID_OR_EXPIRED_CODE`, `ENROLLMENT_SUPPORT_REQUIRED`, `AUTH_OPTION_DISABLED`, password codes |
+| `requestPasswordReset(email)` | `anonymous`, `authenticated` | `{ accepted: true }` | `INVALID_OR_EXPIRED_CODE` for a malformed email |
+| `exchangePasswordReset(token)` | Any | Snapshot | `INVALID_OR_EXPIRED_CODE` |
+| `completePasswordReset(newPassword)` | `restricted` | Snapshot | `INVALID_OR_EXPIRED_CODE`, password codes |
+| `exchangeEnrollment(token)`, `exchangeLoginEmail(token)` | Any | Snapshot | `INVALID_OR_EXPIRED_CODE` |
+| `completeInvitation({ password? })` | `restricted` | Snapshot | `INVALID_OR_EXPIRED_CODE`, `AUTH_OPTION_DISABLED`, password codes |
+| `completeLoginEmail()` | `restricted` | Snapshot | `INVALID_OR_EXPIRED_CODE` |
+| `requestPasswordProof()` | `authenticated` | `{ challengeId, … }` | `CUSTOMER_SESSION_REQUIRED` |
+| `verifyPasswordProof({ challengeId, code })` | `authenticated` | Nothing | `INVALID_OR_EXPIRED_CODE` |
+| `replacePassword({ newPassword, currentPassword? })` | `authenticated` | Snapshot | `INVALID_CREDENTIALS`, `INVALID_OR_EXPIRED_CODE`, password codes |
+| `bindCart()` | `authenticated`, or `cart-resume` after sign-in | Nothing | `NO_ACTIVE_CART`, `CUSTOMER_SESSION_REQUIRED`, status `409` when the cart changed or was attached with different sign-in settings, status `404` when it belongs to another customer |
+| `resumeCart()` | Any, with an account cart | Snapshot | `NO_ACTIVE_CART`, `INVALID_CUSTOMER_SESSION_STATE`, status `404` or a session code when the cart can't be resumed |
+| `getProfile()` | `authenticated` | [Profile](#showing-the-customer-s-name-email-and-addresses) | `CUSTOMER_SESSION_REQUIRED`, `INVALID_CUSTOMER_SESSION_STATE` |
+| `getOrders({ cursor?, limit? })` | `authenticated` | `{ items, nextCursor }` | `CUSTOMER_SESSION_REQUIRED`, `INVALID_CUSTOMER_SESSION_STATE` |
+| `getOrder(orderId)` | `authenticated`, or `cart-resume` after sign-in | Order | `CUSTOMER_SESSION_REQUIRED`, status `404` when the order isn't theirs |
+| `logout()` | Any | Snapshot | Network errors; the browser is still signed out |
+
+A method called in the wrong state raises `CUSTOMER_SESSION_REQUIRED` or
+`INVALID_CUSTOMER_SESSION_STATE` without contacting Zyno and leaves the session
+as it was. If the saved session has run out, it raises
+`REAUTHENTICATION_REQUIRED` and the state becomes `expired`. “Password codes” are
+`PASSWORD_POLICY_VIOLATION`, `PASSWORD_COMPROMISED`, and
+`PASSWORD_CHECK_UNAVAILABLE`.
+
+### Showing the customer's name, email, and addresses
+
+Load the customer's details after they sign in, and again after `restore()`:
+
+```ts
+if (storefront.customer.getSnapshot().state === 'authenticated') {
+    const profile = await storefront.customer.getProfile();
+    showAccount(profile.displayName ?? profile.email, profile.email);
+    showSavedAddresses(profile.addresses);
+}
+```
+
+| Field | Type | What it contains |
+| --- | --- | --- |
+| `displayName`, `firstName`, `lastName` | `string \| null` | The customer's name |
+| `email` | `string` | The verified email the customer signs in with |
+| `emails` | Array | Every confirmed email |
+| `addresses` | Array | Every confirmed postal address |
+
+Each entry in `emails` has:
+
+| Field | Type | What it contains |
+| --- | --- | --- |
+| `id` | `string` | Identifies this email. It can change when the email is edited |
+| `email` | `string` | The email address |
+| `type` | `'home' \| 'work' \| null` | Its label |
+| `primary` | `boolean` | Whether it's the customer's main email |
+| `login` | `boolean` | Whether the customer signs in with it |
+
+Each entry in `addresses` has:
+
+| Field | Type | What it contains |
+| --- | --- | --- |
+| `id` | `string` | Identifies this address. It can change when the address is edited |
+| `type` | `'home' \| 'work' \| null` | Its label |
+| `typeCustom` | `string \| null` | A custom label, when there is one |
+| `street1`, `street2`, `city`, `state`, `zip` | `string \| null` | The address |
+| `country` | `string \| null` | Two-letter country code |
+| `primary` | `boolean` | Whether it's the customer's main address |
+
+The types are exported as `ISalesEcommCustomerProfileResponse`,
+`ISalesEcommCustomerProfileEmail`, and `ISalesEcommCustomerProfileAddress`.
+
+**Only confirmed details are returned.** Unconfirmed emails and addresses are
+never included, and neither are addresses checked only by a card payment. An
+address the customer just entered at checkout usually won't appear. Either list
+can be missing a `primary` entry, and `addresses` can be empty. Saved addresses
+can have empty fields, so check them before using one for shipping.
+
+The profile is read-only. The SDK has no method for changing a customer's name,
+emails, or addresses.
+
+`getProfile()` needs a full sign-in. After `resumeCart()`, the session covers
+only that cart, so `getProfile()` raises `INVALID_CUSTOMER_SESSION_STATE`. To
+show their details, finish the order, then
+[start a regular session](#check-out-with-an-account).
+
+If `getProfile()` fails, keep the rest of the page working:
+
+```ts
+try {
+    showProfile(await storefront.customer.getProfile());
+} catch (error) {
+    clearProfile();
+    if (storefront.customer.getSnapshot().state === 'expired') showSignIn();
+    else showProfileUnavailable();
+}
+```
+
+If another tab signs out while the profile or orders are loading, the call
+rejects with `REAUTHENTICATION_REQUIRED` instead of returning the previous
+customer's details.
+
+The profile is never added to snapshots or browser storage. Keep it in page
+state, don't log it or put it in URLs, and clear it when the customer signs out
+or the session expires.
 
 Pass passwords and codes straight from your forms to the SDK, then clear the
 fields. Keep them out of logs, analytics, and URLs. Serve your storefront over

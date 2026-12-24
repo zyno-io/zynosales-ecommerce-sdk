@@ -221,7 +221,8 @@ export class CheckoutCoordinator {
             if (this.cartSession.getSnapshot().hasCart) {
                 await this.recoverPaymentInternal(false);
             }
-            if (this.order) return null;
+            // An open cart still needs payment, even if an earlier order was just recovered.
+            if (this.order && !this.cartSession.getSnapshot().hasCart) return null;
 
             let reference = this.cartSession.requireReference();
             let pending = this.readPending();
@@ -383,8 +384,22 @@ export class CheckoutCoordinator {
         this.emit();
     }
 
+    /**
+     * @internal Keeps the order reference of a cart that disappeared with a payment pending. Sales closes a cart as
+     * soon as its payment settles, so the cart can be gone before this browser has seen the order.
+     */
+    public retainLostCart(reference: CartReference): void {
+        const pending = this.readPending();
+        if (pending?.cartId !== reference.cartId) return;
+        // Account payments are kept apart, so the next customer's cart changes can't discard them.
+        if (reference.mode === 'account' && this.saveOrphanAccountPayment(pending, reference)) this.clearPending();
+        this.completedOrderReference = completedReference(reference, reference.cartId);
+        this.writeCompletedOrder(this.completedOrderReference);
+    }
+
     /** @internal Detaches an account cart on logout while retaining its pending payment outcome reference. */
     public detachAccountCartForLogout(options: { preserveOtherStoredCart?: boolean } = {}): void {
+        this.clearAccountOrder();
         const snapshot = this.cartSession.getSnapshot();
         if (!snapshot.hasCart || snapshot.mode !== 'account') return;
 
@@ -427,6 +442,19 @@ export class CheckoutCoordinator {
             }
             this.emit();
         }
+    }
+
+    /** Drops a finished account order at sign-out. An unresolved payment keeps its reference for the original customer. */
+    private clearAccountOrder(): void {
+        const reference = this.completedOrderReference;
+        if (reference?.mode !== 'account') return;
+        this.order = null;
+        try {
+            if (!this.readPendingForCart(reference.cartId)) this.clearCompletedOrder();
+        } catch {
+            this.completedOrderReference = null;
+        }
+        this.emit();
     }
 
     /** @internal Changes the payment storage key once the storefront identity is known. */
@@ -475,19 +503,38 @@ export class CheckoutCoordinator {
 
     private async recoverPaymentInternal(allowOrphanRecovery: boolean): Promise<Order | null> {
         const activeCartId = this.cartSession.getSnapshot().hasCart ? this.cartSession.requireReference().cartId : null;
-        const orphan = allowOrphanRecovery
-            ? this.readOrphanAccountPayments().find(entry => entry.pending.cartId !== activeCartId)
-            : undefined;
-        if (orphan) {
-            const order = await this.getOrderForReference(orphan.reference);
-            if (order.status === 'paid') await this.finish(order, orphan.reference);
-            return order;
+        const orphans = allowOrphanRecovery
+            ? this.readOrphanAccountPayments().filter(entry => entry.pending.cartId !== activeCartId)
+            : [];
+        for (const orphan of orphans) {
+            try {
+                const order = await this.getOrderForReference(orphan.reference);
+                if (order.status === 'paid') {
+                    await this.finish(order, orphan.reference);
+                    return order;
+                }
+            } catch (error) {
+                // Only its own customer can read this order. Keep it for them without blocking the current checkout.
+                if (!isOrderHidden(error)) throw error;
+            }
         }
 
         if (!this.cartSession.getSnapshot().hasCart) {
             const completed = this.completedOrderReference;
             if (!completed) throw new ZynoSalesError('There is no active cart.', { code: 'NO_ACTIVE_CART' });
-            const order = await this.getOrderForReference(completed);
+            let order: Order;
+            try {
+                order = await this.getOrderForReference(completed);
+            } catch (error) {
+                // Nothing is outstanding for a finished account order, so it doesn't need sign-in.
+                if (completed.mode === 'account' && isOrderHidden(error) && !this.readPendingForCart(completed.cartId)) return null;
+                if (!(error instanceof ZynoSalesError) || !error.isCapabilityLost) throw error;
+                // A guest order key is conclusive. An account order can belong to a different customer, so keep it.
+                if (completed.mode === 'account') return null;
+                this.clearPendingForCart(completed.cartId);
+                this.clearCompletedOrder();
+                return null;
+            }
             if (order.status === 'paid') {
                 await this.finish(order, completed);
                 return order;
@@ -511,7 +558,13 @@ export class CheckoutCoordinator {
         const pending = this.readPendingForCart(reference.cartId);
         if (!pending || pending.cartId !== reference.cartId || !pending.paymentAttemptId || (!pending.paymentIntentId && !pending.setupIntentId)) return null;
 
-        const attempt = await this.client.getPaymentAttempt(reference.cartId, reference.cartKey, pending.paymentAttemptId);
+        let attempt: Awaited<ReturnType<ZynoSalesClient['getPaymentAttempt']>>;
+        try {
+            attempt = await this.client.getPaymentAttempt(reference.cartId, reference.cartKey, pending.paymentAttemptId);
+        } catch (error) {
+            if (error instanceof ZynoSalesError && error.isCapabilityLost) return null;
+            throw error;
+        }
         this.paymentAttemptId = attempt.id;
         this.paymentAttemptStatus = attempt.status;
         this.emit();
@@ -529,7 +582,8 @@ export class CheckoutCoordinator {
     }
 
     private async finish(order: Order, reference: CompletedOrderReference): Promise<void> {
-        const completionRecorded = this.completedOrderReference?.orderId === order.id;
+        // A marker that is still pending means this order was never reported, even if its reference was retained.
+        const completionRecorded = this.completedOrderReference?.orderId === order.id && !this.readPendingForCart(reference.cartId);
         this.completedOrderReference = { ...reference, orderId: order.id };
         this.writeCompletedOrder(this.completedOrderReference);
         this.order = order;
@@ -730,6 +784,12 @@ export class CheckoutCoordinator {
         const snapshot = this.getSnapshot();
         for (const listener of this.listeners) listener(snapshot);
     }
+}
+
+/** Whether an account order can't be read with the current sign-in, as opposed to a failed request. */
+function isOrderHidden(error: unknown): boolean {
+    return error instanceof ZynoSalesError
+        && (error.status === 401 || error.isCapabilityLost || error.code === 'CUSTOMER_SESSION_REQUIRED');
 }
 
 function createIdempotencyKey(): string {
